@@ -22,12 +22,12 @@ y gestion de sesiones para otras aplicaciones internas. Sus responsabilidades pr
   `config.yaml` o el `docker-compose.yml`.
 
 Version actual: **1.8.1**. Los cambios de cada version, y lo que hay que revisar antes de
-actualizar, estan en [CHANGELOG.md](CHANGELOG.md).
+actualizar, estan en [CHANGELOG.md](https://github.com/vviudez/api-ldap/blob/main/CHANGELOG.md).
 
 Codigo fuente y documentacion: <https://github.com/vviudez/api-ldap>. Imagen Docker
 (amd64 y arm64): [`vviudez/api-ldap`](https://hub.docker.com/r/vviudez/api-ldap).
 
-> **Actualizando desde 1.7.x:** revise las notas de la [1.8.0](CHANGELOG.md#180---2026-11-30).
+> **Actualizando desde 1.7.x:** revise las notas de la [1.8.0](https://github.com/vviudez/api-ldap/blob/main/CHANGELOG.md#180---2026-11-30).
 > En particular, el nuevo limite de intentos esta activo por defecto, y la validacion del
 > certificado de LDAP/SMTP es configurable (`verify_certificate`, desactivada por defecto; se
 > recomienda activarla).
@@ -67,7 +67,7 @@ Codigo fuente y documentacion: <https://github.com/vviudez/api-ldap>. Imagen Doc
 ```
 
 La API nunca guarda contrasenas de usuario ni valores en claro de API keys o tokens de sesion:
-solo un hash HMAC-SHA256 de estos ultimos (ver [docs/SECURITY.md](docs/SECURITY.md)).
+solo un hash HMAC-SHA256 de estos ultimos (ver [docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md)).
 
 ## Endpoints principales
 
@@ -97,7 +97,7 @@ Todos ellos viven bajo el prefijo `/api/v1/auth`:
 
 Ademas, la API expone `GET /api/v1/health` como comprobacion de vida del servicio (sin
 autenticacion). El detalle completo de peticiones/respuestas esta en
-[docs/API.md](docs/API.md) y, de forma interactiva, en Swagger UI (`/docs`).
+[docs/API.md](https://github.com/vviudez/api-ldap/blob/main/docs/API.md) y, de forma interactiva, en Swagger UI (`/docs`).
 
 ## Puesta en marcha rapida (quick start)
 
@@ -132,10 +132,10 @@ scripts/run_dev.sh
 Ademas de fijar la cookie de sesion habitual, `POST /login` devuelve tambien un `access_token` de
 tipo `bearer` en el cuerpo de la respuesta, pensado para pegarlo directamente en el boton
 "Authorize" de Swagger UI y probar asi los endpoints protegidos desde `/docs` (ver
-[docs/API.md](docs/API.md)).
+[docs/API.md](https://github.com/vviudez/api-ldap/blob/main/docs/API.md)).
 
 Para una instalacion detallada (incluyendo la creacion del esquema de base de datos con los
-scripts SQL de `sql/`), ver [docs/INSTALL.md](docs/INSTALL.md).
+scripts SQL de `sql/`), ver [docs/INSTALL.md](https://github.com/vviudez/api-ldap/blob/main/docs/INSTALL.md).
 
 ## Docker
 
@@ -149,19 +149,19 @@ docker build -t api-ldap:latest .
 docker run -d -p 8000:8000 -v $(pwd)/config:/config:ro -v $(pwd)/data:/data --env-file .env api-ldap:latest
 ```
 
-Ver [docs/DOCKER.md](docs/DOCKER.md) para el detalle completo (incluye tambien el
+Ver [docs/DOCKER.md](https://github.com/vviudez/api-ldap/blob/main/docs/DOCKER.md) para el detalle completo (incluye tambien el
 `docker-compose.yml` incluido en el repositorio).
 
 ## Documentacion
 
-- [docs/INSTALL.md](docs/INSTALL.md) &mdash; instalacion paso a paso.
-- [docs/DOCKER.md](docs/DOCKER.md) &mdash; empaquetado y ejecucion como imagen Docker.
-- [docs/CONFIGURATION.md](docs/CONFIGURATION.md) &mdash; referencia completa de `config/config.yaml`.
-- [docs/API.md](docs/API.md) &mdash; documentacion de los endpoints (request/response, codigos de estado, autenticacion).
-- [docs/DATABASE.md](docs/DATABASE.md) &mdash; modelo de datos, indices, vistas y scripts SQL por motor.
-- [docs/LDAP.md](docs/LDAP.md) &mdash; configuracion LDAP, pool de servidores y patron de doble bind.
-- [docs/SECURITY.md](docs/SECURITY.md) &mdash; decisiones de seguridad del proyecto.
-- [CHANGELOG.md](CHANGELOG.md) &mdash; cambios de cada version y notas de actualizacion.
+- [docs/INSTALL.md](https://github.com/vviudez/api-ldap/blob/main/docs/INSTALL.md) &mdash; instalacion paso a paso.
+- [docs/DOCKER.md](https://github.com/vviudez/api-ldap/blob/main/docs/DOCKER.md) &mdash; empaquetado y ejecucion como imagen Docker.
+- [docs/CONFIGURATION.md](https://github.com/vviudez/api-ldap/blob/main/docs/CONFIGURATION.md) &mdash; referencia completa de `config/config.yaml`.
+- [docs/API.md](https://github.com/vviudez/api-ldap/blob/main/docs/API.md) &mdash; documentacion de los endpoints (request/response, codigos de estado, autenticacion).
+- [docs/DATABASE.md](https://github.com/vviudez/api-ldap/blob/main/docs/DATABASE.md) &mdash; modelo de datos, indices, vistas y scripts SQL por motor.
+- [docs/LDAP.md](https://github.com/vviudez/api-ldap/blob/main/docs/LDAP.md) &mdash; configuracion LDAP, pool de servidores y patron de doble bind.
+- [docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md) &mdash; decisiones de seguridad del proyecto.
+- [CHANGELOG.md](https://github.com/vviudez/api-ldap/blob/main/CHANGELOG.md) &mdash; cambios de cada version y notas de actualizacion.
 
 ## Nota sobre despliegue en produccion
 
@@ -169,20 +169,20 @@ Este servicio esta diseñado para ejecutarse **detras de un proxy reverso** (ngi
 equivalente) en cualquier entorno de produccion. El proxy reverso es quien debe **terminar TLS**
 (certificado HTTPS) y reenviar el trafico a la API por HTTP en una red interna/privada; la propia
 API no implementa terminacion TLS. Ver tambien la recomendacion de filtrado de IPs de origen y
-demas medidas de seguridad en [docs/SECURITY.md](docs/SECURITY.md).
+demas medidas de seguridad en [docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md).
 
 Las conexiones **salientes** de la API hacia LDAP y SMTP si van cifradas. Se recomienda activar
 la validacion de su certificado (`ldap.verify_certificate` / `smtp.verify_certificate`, o
 `LDAP_VERIFY_CERTIFICATE` / `SMTP_VERIFY_CERTIFICATE` en el compose), con las CAs publicas del
 sistema o la CA indicada en `ca_certs_file` si se usa una PKI interna (ver
-[docs/LDAP.md](docs/LDAP.md#validacion-del-certificado-del-servidor)).
+[docs/LDAP.md](https://github.com/vviudez/api-ldap/blob/main/docs/LDAP.md#validacion-del-certificado-del-servidor)).
 
 Indique tambien en `api.trusted_proxies` (`API_TRUSTED_PROXIES`) la IP del proxy reverso: con el
 valor por defecto (`"*"`), cualquiera que llegue a la API sin pasar por el proxy (o a traves de
 un proxy que anade a `X-Forwarded-For` en lugar de sobrescribirla) puede falsear su IP en la
 auditoria y en el limite de intentos por IP (ver
-[docs/SECURITY.md](docs/SECURITY.md#proxies-de-confianza-apitrusted_proxies)).
+[docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md#proxies-de-confianza-apitrusted_proxies)).
 
 ## Licencia
 
-Distribuido bajo la licencia MIT. Ver [LICENSE](LICENSE).
+Distribuido bajo la licencia MIT. Ver [LICENSE](https://github.com/vviudez/api-ldap/blob/main/LICENSE).

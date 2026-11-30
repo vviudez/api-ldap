@@ -249,9 +249,10 @@ DOCKERHUB_TOKEN=... ./scripts/publicar.sh
 3. Construye la imagen para `linux/amd64` y `linux/arm64` y la sube a Docker Hub como
    `vviudez/api-ldap:<version>` y `latest`.
 4. Analiza la imagen publicada con Trivy (vulnerabilidades HIGH y CRITICAL; solo informa).
-5. Actualiza el texto de Docker Hub con el README, con los enlaces apuntando a GitHub. Sin
-   `DOCKERHUB_TOKEN` (token de acceso de Docker Hub con permiso *Read & Write*), deja el fichero
-   generado para copiarlo a mano.
+5. Actualiza el texto de Docker Hub con `README.md`. Por eso el README solo usa enlaces
+   absolutos (a GitHub): los relativos no funcionan en Docker Hub, y el script se detiene si
+   encuentra alguno. Sin `DOCKERHUB_TOKEN` (token de acceso de Docker Hub con permiso
+   *Read & Write*), indica que se copie a mano.
 
 Cada paso se puede omitir con `--sin-tests`, `--sin-github`, `--sin-imagen`, `--sin-trivy` o
 `--sin-readme`.

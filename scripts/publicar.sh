@@ -9,9 +9,9 @@
 #   3. Docker Hub: construye la imagen para amd64 y arm64 y la sube con las etiquetas
 #      <version> y latest.
 #   4. Analiza la imagen publicada con Trivy (solo informa, no bloquea).
-#   5. Actualiza el texto de Docker Hub (Repository overview) con el README, cambiando los
-#      enlaces relativos por enlaces a GitHub. Necesita DOCKERHUB_TOKEN (token de acceso de
-#      Docker Hub con permiso Read & Write); sin el, deja el fichero generado y lo indica.
+#   5. Actualiza el texto de Docker Hub (Repository overview) con el README.md (que solo usa
+#      enlaces absolutos). Necesita DOCKERHUB_TOKEN (token de acceso de Docker Hub con permiso
+#      Read & Write); sin el, indica que se copie a mano.
 #
 # Uso:
 #   ./scripts/publicar.sh [--sin-tests] [--sin-github] [--sin-imagen] [--sin-trivy] [--sin-readme]
@@ -134,9 +134,11 @@ fi
 # -----------------------------------------------------------------------------
 if (( README_HUB )); then
     paso "Texto de Docker Hub"
-    README_HUB_FICHERO="$(mktemp --suffix=-README-dockerhub.md)"
-    sed -E "s#\]\((docs/[^)]*|CHANGELOG\.md[^)]*|LICENSE|docker-compose\.yml|config/[^)]*)\)#](https://github.com/${GITHUB_REPO}/blob/main/\1)#g" \
-        README.md > "${README_HUB_FICHERO}"
+    # El README usa enlaces absolutos (a GitHub) para que funcionen tambien en Docker Hub.
+    README_HUB_FICHERO="${RAIZ}/README.md"
+    if grep -oE '\]\([^)]*\)' README.md | grep -vqE '^\]\((https?://|mailto:)'; then
+        error "README.md tiene enlaces relativos, que no funcionan en Docker Hub"
+    fi
     (( $(wc -c < "${README_HUB_FICHERO}") <= 25000 )) \
         || error "el README supera los 25000 caracteres que admite Docker Hub"
     if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
@@ -148,10 +150,9 @@ if (( README_HUB )); then
             | curl -fsS -o /dev/null -X PATCH -H "Authorization: JWT ${JWT}" \
                 -H 'Content-Type: application/json' -d @- \
                 "https://hub.docker.com/v2/repositories/${IMAGEN}/"
-        rm -f "${README_HUB_FICHERO}"
         echo "Actualizado: https://hub.docker.com/r/${IMAGEN}"
     else
-        echo "DOCKERHUB_TOKEN no definido: copie ${README_HUB_FICHERO}"
+        echo "DOCKERHUB_TOKEN no definido: copie el contenido de README.md"
         echo "en https://hub.docker.com/r/${IMAGEN} (Repository overview)."
     fi
 fi
