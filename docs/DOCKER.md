@@ -231,3 +231,27 @@ el servicio (ver [LDAP.md](LDAP.md) y [DATABASE.md](DATABASE.md)). Si en el futu
 entorno de desarrollo "todo en uno" (por ejemplo, con un contenedor de OpenLDAP y otro de MariaDB
 de prueba), podrian anadirse como servicios adicionales al `docker-compose.yml`, pero eso queda
 fuera del alcance de este cambio.
+
+## 11. Publicar una version
+
+`scripts/publicar.sh` publica la version de `app/main.py` desde el HEAD del repositorio de
+desarrollo. Antes de ejecutarlo, la version debe tener su entrada en `CHANGELOG.md` y estar
+commiteada y subida.
+
+```bash
+DOCKERHUB_TOKEN=... ./scripts/publicar.sh
+```
+
+1. Comprueba que no hay cambios sin commit, que HEAD esta subido y que el CHANGELOG tiene la
+   version, y ejecuta los tests.
+2. Vuelca el codigo al repositorio publico <https://github.com/vviudez/api-ldap> (un commit por
+   version) y hace push.
+3. Construye la imagen para `linux/amd64` y `linux/arm64` y la sube a Docker Hub como
+   `vviudez/api-ldap:<version>` y `latest`.
+4. Analiza la imagen publicada con Trivy (vulnerabilidades HIGH y CRITICAL; solo informa).
+5. Actualiza el texto de Docker Hub con el README, con los enlaces apuntando a GitHub. Sin
+   `DOCKERHUB_TOKEN` (token de acceso de Docker Hub con permiso *Read & Write*), deja el fichero
+   generado para copiarlo a mano.
+
+Cada paso se puede omitir con `--sin-tests`, `--sin-github`, `--sin-imagen`, `--sin-trivy` o
+`--sin-readme`.
