@@ -1,0 +1,87 @@
+# =============================================================================
+# Exclusiones del contexto de build de Docker
+# =============================================================================
+# El Dockerfile solo copia explicitamente requirements*.txt y el directorio
+# app/ (ver Dockerfile), pero mantener el resto de directorios fuera del
+# contexto que se envia al daemon al hacer "docker build" acelera el build
+# (menos datos que transferir) y actua como cinturon de seguridad adicional
+# -- en particular, para que nunca pueda llegar un secreto real a la imagen
+# aunque en el futuro se anadiera por error un COPY mas amplio.
+
+# -----------------------------------------------------------------------------
+# Entornos virtuales de Python
+# -----------------------------------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+
+# -----------------------------------------------------------------------------
+# Cache de Python y de herramientas de test/lint
+# -----------------------------------------------------------------------------
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# -----------------------------------------------------------------------------
+# Secretos y configuracion real
+# -----------------------------------------------------------------------------
+# ".env" (y cualquier variante ".env.*") contiene secretos reales
+# (API_SECRET_KEY, LDAP_BIND_PASSWORD, DB_PASSWORD): nunca debe llegar al
+# contexto de build ni, por tanto, a la imagen. Se excluye la excepcion
+# ".env.example" (la plantilla versionada, sin secretos) para que siga
+# disponible si algun dia se quisiera copiar dentro de la imagen a modo de
+# documentacion (actualmente no se copia).
+#
+# Igualmente se excluye "config/config.yaml" (la configuracion real del
+# despliegue, que puede contener datos sensibles del entorno aunque los
+# secretos propiamente dichos vivan en variables de entorno); la plantilla
+# "config/config.example.yaml" NO queda excluida por este patron (solo
+# coincide con el nombre exacto "config.yaml"), y sigue disponible en el
+# contexto de build.
+.env
+.env.*
+!.env.example
+config/config.yaml
+
+# -----------------------------------------------------------------------------
+# Datos y logs locales
+# -----------------------------------------------------------------------------
+# Base de datos SQLite de desarrollo y logs generados localmente: no forman
+# parte del codigo de la aplicacion y, si el motor es sqlite, podrian ademas
+# contener datos reales de usuarios/sesiones.
+data/
+logs/
+*.db
+
+# -----------------------------------------------------------------------------
+# Control de versiones
+# -----------------------------------------------------------------------------
+.git/
+.gitignore
+
+# -----------------------------------------------------------------------------
+# Directorios no necesarios en tiempo de ejecucion dentro del contenedor
+# -----------------------------------------------------------------------------
+# El Dockerfile no copia ninguno de estos directorios explicitamente, por lo
+# que dejarlos en el contexto de build no supondria una fuga de secretos ni
+# cambiaria el contenido final de la imagen; se excluyen igualmente para
+# mantener el contexto de build pequeno y la transferencia al daemon rapida.
+tests/
+docs/
+sql/
+scripts/
+
+# -----------------------------------------------------------------------------
+# Editores / IDEs / sistema operativo
+# -----------------------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

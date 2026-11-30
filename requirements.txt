@@ -1,0 +1,67 @@
+# =============================================================================
+# Dependencias base del proyecto
+# =============================================================================
+# Requisitos comunes a cualquier motor de base de datos. Para MariaDB o
+# PostgreSQL, instale ademas requirements-mariadb.txt o
+# requirements-postgresql.txt respectivamente (ambos incluyen este fichero).
+#
+# Versiones minimas: son las mas antiguas con las que se ha ejecutado la suite de tests
+# completa (revision de 2026-11-30). Por debajo, la aplicacion puede no arrancar: por ejemplo,
+# usa constantes de estado HTTP (HTTP_422_UNPROCESSABLE_CONTENT, HTTP_413_CONTENT_TOO_LARGE) que
+# solo existen en versiones recientes de Starlette. No se fija version maxima: la imagen Docker
+# instala la ultima disponible de cada paquete en cada build, y la suite se ejecuta tambien
+# contra esas versiones en cada revision mensual.
+
+# --- Framework web y servidor ASGI -----------------------------------------
+fastapi>=0.141.1
+uvicorn[standard]>=0.52.1
+
+# --- Validacion de datos y configuracion ------------------------------------
+pydantic>=2.13.4
+pydantic-settings>=2.14.2
+PyYAML>=6.0.3
+python-dotenv>=1.2.2
+# email-validator: requerido por Pydantic para el tipo EmailStr (usado en
+# app.schemas.password_reset.PasswordResetRequestRequest.email). Sin este
+# paquete, Pydantic lanza un ImportError al validar cualquier EmailStr.
+email-validator>=2.3.0
+
+# --- Autenticacion contra LDAP -----------------------------------------------
+ldap3>=2.9.1
+
+# --- Acceso a base de datos (ORM) -------------------------------------------
+SQLAlchemy>=2.0.51
+
+# --- Utilidades de fechas (calculo de expiracion de API keys, etc.) --------
+python-dateutil>=2.9.0.post0
+
+# --- Soporte de formularios multipart (subida de ficheros, si aplica) ------
+python-multipart>=0.0.32
+
+# --- Firma de datos (cookies firmadas, tokens, etc.) ------------------------
+itsdangerous>=2.2.0
+
+# --- Cifrado simetrico de semillas TOTP (ver app.services.security) --------
+# A diferencia del resto de secretos de la aplicacion (secretos de API key,
+# tokens de sesion), que solo necesitan compararse mediante un HASH (HMAC-
+# SHA256, ver hash_secret()/verify_secret()) y por tanto nunca se recuperan
+# en claro, una semilla TOTP debe poder RECUPERARSE en claro para poder
+# recalcular el codigo vigente en cada verificacion: un hash de la semilla no
+# serviria. La biblioteca estandar de Python no incluye cifrado autenticado
+# (AES-GCM, ChaCha20-Poly1305...), asi que se recurre a "cryptography" (la
+# libreria de referencia del ecosistema Python para primitivas
+# criptograficas, ampliamente auditada) y su API de alto nivel "Fernet"
+# (AES-128-CBC + HMAC-SHA256 autenticado), en lugar de implementar cifrado a
+# mano.
+cryptography>=50.0.0
+
+# --- Generacion de codigos QR (ver app.services.qrcode_util) ---------------
+# Usada UNICAMENTE por POST /api/v1/auth/totp/seeds/{seed_id}/email para
+# embeber el codigo QR de una semilla TOTP como imagen en el correo enviado
+# al usuario. El formato QR (ISO/IEC 18004) no aporta ningun requisito de
+# seguridad que justifique reimplementarlo a mano (a diferencia de TOTP/HOTP
+# en app.services.security, donde si importa controlar la implementacion
+# exacta): se usa la libreria de referencia del ecosistema Python.
+# "qrcode[pil]" instala tambien Pillow, que "qrcode" usa como motor de
+# generacion de imagenes PNG.
+qrcode[pil]>=8.2

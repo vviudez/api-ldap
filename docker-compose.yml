@@ -1,0 +1,108 @@
+# =============================================================================
+# docker-compose para la API de autenticacion LDAP
+# =============================================================================
+# Levanta el servicio "api" construyendo la imagen desde el Dockerfile de
+# este mismo repositorio. Asume que el servidor LDAP y, si aplica, el motor
+# de base de datos (mariadb/postgresql) ya existen como infraestructura
+# EXTERNA a este compose (no se declaran aqui como servicios adicionales).
+# Ver docs/DOCKER.md para el detalle completo de uso, incluyendo como
+# cambiar de motor de base de datos sin reconstruir la imagen.
+#
+# Uso tipico:
+#   cp .env.example .env                                # completar secretos reales
+#   cp config/config.example.yaml config/config.yaml    # y ajustarlo a su entorno
+#   docker compose up -d --build
+#
+# El fichero .env se reutiliza tal cual del desarrollo local (mismas
+# variables que ".env.example": API_SECRET_KEY, LDAP_BIND_PASSWORD,
+# DB_PASSWORD, API_CONFIG_PATH); nunca se copia dentro de la imagen ni del
+# contexto de build (ver .dockerignore).
+
+services:
+  api:
+    build: .
+    image: api-ldap:latest
+    container_name: api-ldap
+    restart: unless-stopped
+
+    # Fuerza que el proceso dentro del contenedor se ejecute con el mismo
+    # UID:GID que el usuario del host propietario de los bind mounts
+    # "./config" y "./data" (1000:1000). El Dockerfile ya crea un usuario de
+    # sistema sin privilegios ("apiuser"), pero su UID/GID se asigna de forma
+    # automatica al construir la imagen y normalmente NO coincide con el del
+    # usuario del host; sin esta directiva, el contenedor podria no tener
+    # permiso para leer "/config/config.yaml" o escribir en "/data" (este
+    # ultimo caso lo detecta y lo reporta "docker-entrypoint.sh" con un
+    # mensaje claro antes de fallar, pero aun asi provoca el reinicio en
+    # bucle si "restart: unless-stopped" esta activo). Ajuste este valor si
+    # el usuario propietario de esas carpetas en su host no es 1000:1000
+    # (compruebelo con "id -u" / "id -g").
+    user: "1000:1000"
+
+    ports:
+      - "8000:8000"
+
+    volumes:
+      # Solo lectura: la aplicacion nunca necesita escribir en su propia
+      # configuracion, solo leerla al arrancar.
+      - ./config:/config:ro
+      # Lectura/escritura: aqui persisten, entre recreaciones del
+      # contenedor, la base de datos SQLite (si "database.engine" es
+      # "sqlite" en el config.yaml montado) y los ficheros de log de la
+      # aplicacion.
+      - ./data:/data
+
+    # Reutiliza las mismas variables de entorno que el desarrollo local (ver
+    # .env.example): API_SECRET_KEY, LDAP_BIND_PASSWORD, DB_PASSWORD y,
+    # opcionalmente, API_CONFIG_PATH.
+    env_file:
+      - .env
+
+    environment:
+      # Redundante con el ENV ya fijado en el Dockerfile (API_CONFIG_PATH=
+      # /config/config.yaml), pero se deja explicito aqui para que la
+      # convencion -- el config.yaml real vive en el volumen /config, no
+      # dentro de la imagen -- quede clara sin tener que consultar el
+      # Dockerfile, y para poder sobreescribirla facilmente si se desea otra
+      # ruta.
+      API_CONFIG_PATH: /config/config.yaml
+
+      # Ajustes de seguridad configurables sin editar config.yaml. Solo tienen
+      # efecto si config.yaml los referencia con ${VAR:-defecto}, como hace
+      # config/config.example.yaml (un valor literal en config.yaml prevalece).
+      # El valor tras ":-" es el que se usa si la variable no esta definida en
+      # el entorno ni en .env. Ver docs/CONFIGURATION.md.
+      #
+      # Limite de intentos de autenticacion (login, contrasena actual, TOTP):
+      # tras MAX_ATTEMPTS fallos de un usuario (IP_MAX_ATTEMPTS desde una misma
+      # IP en el login) en LOCKOUT_SECONDS segundos, bloqueo de LOCKOUT_SECONDS
+      # segundos (respuesta 429).
+      AUTH_RATE_LIMIT_ENABLED: ${AUTH_RATE_LIMIT_ENABLED:-true}
+      AUTH_RATE_LIMIT_MAX_ATTEMPTS: ${AUTH_RATE_LIMIT_MAX_ATTEMPTS:-3}
+      AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS: ${AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS:-30}
+      AUTH_RATE_LIMIT_LOCKOUT_SECONDS: ${AUTH_RATE_LIMIT_LOCKOUT_SECONDS:-60}
+      # Bloqueo progresivo (opcional): cada bloqueo seguido dura el doble, hasta
+      # MAX_LOCKOUT_SECONDS; se reinicia con un login correcto o tras 24 h.
+      AUTH_RATE_LIMIT_PROGRESSIVE: ${AUTH_RATE_LIMIT_PROGRESSIVE:-false}
+      AUTH_RATE_LIMIT_MAX_LOCKOUT_SECONDS: ${AUTH_RATE_LIMIT_MAX_LOCKOUT_SECONDS:-3600}
+      # Proxies de confianza para X-Forwarded-For/X-Real-IP: "*" (cualquiera),
+      # lista de IPs/CIDR separadas por comas (recomendado: la del proxy
+      # inverso) o "none".
+      API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-*}
+      # Validacion del certificado de los servidores LDAP y SMTP (recomendado
+      # true) y, si los firma una CA interna, su fichero PEM dentro de /config.
+      LDAP_VERIFY_CERTIFICATE: ${LDAP_VERIFY_CERTIFICATE:-false}
+      LDAP_CA_CERTS_FILE: ${LDAP_CA_CERTS_FILE:-}
+      SMTP_VERIFY_CERTIFICATE: ${SMTP_VERIFY_CERTIFICATE:-false}
+      SMTP_CA_CERTS_FILE: ${SMTP_CA_CERTS_FILE:-}
+
+    # Mismo mecanismo de comprobacion de salud que el HEALTHCHECK del
+    # Dockerfile (ver docs/DOCKER.md): un one-liner de Python con
+    # "urllib.request" contra el endpoint publico GET /api/v1/health, ya que
+    # la imagen "slim" no incluye curl ni wget.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

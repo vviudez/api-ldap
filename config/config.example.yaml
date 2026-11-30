@@ -1,0 +1,347 @@
+# =============================================================================
+# Plantilla de configuracion de la API - ENTORNO DE PRODUCCION
+# =============================================================================
+# Copie este fichero a config/config.yaml y ajuste los valores a su entorno
+# real antes de desplegar. NO incluya secretos en claro aqui: use variables de
+# entorno con la sintaxis ${NOMBRE_VAR}, que se resuelven en tiempo de carga
+# (ver app/config.py y .env.example).
+#
+# Esta plantilla usa MariaDB como motor de base de datos de ejemplo. Si
+# prefiere PostgreSQL, descomente y complete el bloque "postgresql" de la
+# seccion "database" y cambie "database.engine" a "postgresql".
+# =============================================================================
+
+api:
+  host: "0.0.0.0"
+  port: 8000
+
+  # En produccion el modo debug debe estar SIEMPRE deshabilitado: expone
+  # informacion sensible en las respuestas de error.
+  debug: false
+
+  default_language: "es"
+
+  # Lista blanca de IPs/redes CIDR autorizadas a llamar a la API. Ajuste esta
+  # lista a las IPs reales de sus aplicaciones cliente, balanceadores, VPN,
+  # etc. Una lista vacia deshabilita el filtrado (permite cualquier IP), lo
+  # cual NO se recomienda en produccion.
+  allowed_ips:
+    - "127.0.0.1"
+    - "::1"
+    - "10.0.0.0/8"          # ejemplo: red interna de la organizacion
+    - "192.168.1.0/24"      # ejemplo: subred especifica de aplicaciones cliente
+    - "203.0.113.10"        # ejemplo: IP publica fija de un cliente concreto
+
+  # Proxies inversos de confianza (IPs o redes CIDR, separadas por comas) cuyas
+  # cabeceras X-Forwarded-For / X-Real-IP se aceptan para conocer la IP real
+  # del cliente (auditoria, log y limite de intentos por IP).
+  #   "*"    : se aceptan de cualquier origen (valor por defecto, como en
+  #            versiones anteriores). Si la API es accesible sin pasar por el
+  #            proxy, cualquiera puede falsear su IP con esas cabeceras.
+  #   "10.0.0.5, 10.1.0.0/16" : solo si la conexion viene de esas IPs/redes
+  #            (recomendado: la IP del proxy inverso).
+  #   "none" : nunca; se usa siempre la IP de la conexion TCP.
+  # Las comillas son obligatorias ("*" sin comillas no es YAML valido).
+  # Variable de entorno (docker compose / .env): API_TRUSTED_PROXIES.
+  trusted_proxies: "${API_TRUSTED_PROXIES:-*}"
+
+  cors:
+    enabled: true
+    allowed_origins:
+      - "https://intranet.midominio.com"
+      - "https://app.midominio.com"
+
+  swagger:
+    # Se recomienda deshabilitar la documentacion interactiva en produccion,
+    # o al menos protegerla adicionalmente a nivel de red/proxy.
+    enabled: false
+    docs_url: "/docs"
+    redoc_url: "/redoc"
+    openapi_url: "/openapi.json"
+
+  session:
+    cookie_name: "api_session"
+    # En produccion, con la API servida por HTTPS, cookie_secure DEBE ser
+    # "true" para que el navegador no envie la cookie por HTTP sin cifrar.
+    cookie_secure: true
+    cookie_httponly: true
+    cookie_samesite: "lax"
+    # Tiempo de inactividad tras el cual la sesion caduca, en minutos.
+    timeout_minutes: 60
+
+  logging:
+    level: "INFO"
+    # Si este servicio se ejecuta dentro del contenedor Docker oficial del
+    # proyecto, esta ruta debe apuntar dentro de "/data" (por ejemplo
+    # "/data/logs/api.log") para que los logs persistan entre reinicios y
+    # recreaciones del contenedor; ver docs/DOCKER.md.
+    file: "logs/api.log"
+
+security:
+  # Clave secreta de la aplicacion (pepper para los HMAC-SHA256 de API keys y
+  # tokens de sesion). Genere un valor aleatorio de alta entropia, por ejemplo
+  # con: python -c "import secrets; print(secrets.token_urlsafe(64))"
+  # y guardelo UNICAMENTE como variable de entorno, nunca en este fichero.
+  secret_key: "${API_SECRET_KEY}"
+
+  api_key:
+    # Vigencia por defecto (en meses) de una API key recien generada.
+    default_expiration_months: 3
+    # Prefijo visible que identifica una API key emitida por esta API.
+    prefix: "apk_"
+
+  password_policy:
+    # Longitud minima exigida a nivel de esquema (Pydantic) para la nueva
+    # contrasena en POST /api/v1/auth/password. Es solo una barrera minima
+    # defendible en el propio servicio: la politica real de contrasenas
+    # (complejidad, historico, caducidad, etc.) la aplica siempre el propio
+    # directorio LDAP, que puede rechazarla igualmente aunque supere este
+    # minimo.
+    min_length: 8
+
+  password_reset:
+    # Vigencia del token de un solo uso enviado por email, en minutos.
+    token_ttl_minutes: 30
+    # Atributo LDAP donde se busca el email indicado en
+    # POST /api/v1/auth/password-reset/request.
+    email_attribute: "mail"
+    # Limite de solicitudes por email y por IP de origen dentro de la
+    # ventana de "rate_limit_window_minutes". Al superarse, la respuesta
+    # sigue siendo 202 con el mismo mensaje generico (nunca se revela que
+    # se ha limitado); solo se deja de enviar el correo.
+    rate_limit_per_email: 3
+    rate_limit_per_ip: 10
+    rate_limit_window_minutes: 15
+
+  totp:
+    # Algoritmo HMAC usado al generar una semilla nueva si la peticion no especifica uno
+    # explicitamente. "SHA1" es, con diferencia, el mas soportado por las aplicaciones
+    # autenticadoras habituales (Google Authenticator, Microsoft Authenticator, Authy...);
+    # "SHA256"/"SHA512" pueden solicitarse explicitamente al crear una semilla, pero no todas
+    # las aplicaciones autenticadoras los implementan.
+    default_algorithm: "SHA1"
+    # Numero de digitos y duracion (segundos) de cada codigo/paso de tiempo TOTP. 6 digitos y
+    # 30 segundos son el estandar de facto de todas las aplicaciones autenticadoras habituales;
+    # no deberian cambiarse salvo necesidad concreta.
+    digits: 6
+    period_seconds: 30
+    # Numero de pasos de tiempo, a cada lado del instante actual, que se aceptan ademas del
+    # paso exacto, para tolerar un pequeno desajuste de reloj entre la aplicacion autenticadora
+    # del usuario y este servidor.
+    valid_window: 1
+    # Numero maximo de semillas (activas o revocadas) que puede acumular un mismo usuario;
+    # solo una salvaguarda frente a un crecimiento sin limite de la tabla.
+    max_seeds_per_user: 10
+    # Nombre del emisor mostrado por la aplicacion autenticadora junto al nombre de usuario.
+    issuer: "API LDAP"
+
+  # Limite de intentos de autenticacion: login (por usuario y por IP), la
+  # contrasena actual en PATCH /me, POST /me/photo y POST /password (mismo
+  # contador que el login del usuario) y POST /totp/verify (por usuario).
+  # Tras "max_attempts" intentos fallidos de un usuario (o "ip_max_attempts"
+  # desde una misma IP, en el login) en "lockout_seconds" segundos, los
+  # siguientes se rechazan con 429 (cabecera Retry-After) durante
+  # "lockout_seconds" segundos; despues se vuelve a disponer de todos.
+  # El limite por IP es mas alto porque una IP puede agrupar a muchos usuarios
+  # (NAT, proxy) que no deben bloquearse entre si por unos pocos errores.
+  # Variables de entorno (docker compose / .env): AUTH_RATE_LIMIT_ENABLED,
+  # AUTH_RATE_LIMIT_MAX_ATTEMPTS, AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS,
+  # AUTH_RATE_LIMIT_LOCKOUT_SECONDS.
+  auth_rate_limit:
+    enabled: "${AUTH_RATE_LIMIT_ENABLED:-true}"
+    max_attempts: "${AUTH_RATE_LIMIT_MAX_ATTEMPTS:-3}"
+    ip_max_attempts: "${AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS:-30}"
+    lockout_seconds: "${AUTH_RATE_LIMIT_LOCKOUT_SECONDS:-60}"
+    # Bloqueo progresivo (desactivado por defecto): cada bloqueo seguido de
+    # un mismo usuario/IP dura el doble que el anterior (60 s, 120 s, 240 s...)
+    # hasta "max_lockout_seconds". La serie se reinicia con un login correcto
+    # del usuario o tras 24 horas sin bloqueos. Variables de entorno:
+    # AUTH_RATE_LIMIT_PROGRESSIVE, AUTH_RATE_LIMIT_MAX_LOCKOUT_SECONDS.
+    progressive_lockout: "${AUTH_RATE_LIMIT_PROGRESSIVE:-false}"
+    max_lockout_seconds: "${AUTH_RATE_LIMIT_MAX_LOCKOUT_SECONDS:-3600}"
+
+ldap:
+  # ACTIVE_PASSIVE: failover ordenado por 'priority' (el de menor numero se
+  # usa primero, y solo se pasa al siguiente si el actual falla).
+  # ROUND_ROBIN: reparto de conexiones entre todos los servidores listados.
+  connection_strategy: "ROUND_ROBIN"
+
+  # En produccion se recomienda encriptar siempre el trafico LDAP: use LDAPS
+  # (use_ssl: true, puerto 636 habitual) o STARTTLS (use_tls: true, puerto
+  # 389 habitual). No active ambos a la vez.
+  use_ssl: true
+  use_tls: false
+  # Validar el certificado del servidor LDAP (cadena de confianza y nombre de
+  # host frente a "servers[].host"). Por defecto false (como en versiones
+  # anteriores): la conexion va cifrada pero se acepta cualquier certificado,
+  # de modo que quien se interponga en la red podria capturar las contrasenas.
+  # Se recomienda true. Variable de entorno: LDAP_VERIFY_CERTIFICATE.
+  verify_certificate: "${LDAP_VERIFY_CERTIFICATE:-false}"
+  # Con verify_certificate true se confia en las CAs publicas del sistema; si
+  # el directorio usa un certificado de una CA interna, indique aqui un fichero
+  # PEM con esa(s) CA(s) (en Docker, dentro del volumen /config, p.ej.
+  # "/config/ca-interna.pem"); entonces se confia UNICAMENTE en ellas.
+  # Variable de entorno: LDAP_CA_CERTS_FILE (vacia = almacen del sistema).
+  ca_certs_file: "${LDAP_CA_CERTS_FILE:-}"
+
+  timeout_seconds: 5
+  pool_lifetime_seconds: 3600
+
+  # Lista de servidores LDAP del pool (al menos uno). Anada tantas replicas
+  # como disponga para tolerancia a fallos.
+  servers:
+    - host: "ldap1.midominio.local"
+      port: 636
+      priority: 1
+    - host: "ldap2.midominio.local"
+      port: 636
+      priority: 2
+
+  # Cuenta de servicio (solo lectura) usada para el bind inicial y la
+  # busqueda de usuarios. La contrasena se inyecta via variable de entorno.
+  bind_dn: "cn=svc-api,ou=service-accounts,dc=midominio,dc=local"
+  bind_password: "${LDAP_BIND_PASSWORD}"
+
+  base_dn: "dc=midominio,dc=local"
+  user_search_base: "ou=users,dc=midominio,dc=local"
+
+  # Filtro de busqueda de usuarios; "{username}" se sustituye por el usuario
+  # que intenta autenticarse. Ajuste el objectClass/atributo segun su esquema
+  # LDAP (por ejemplo, sAMAccountName en Active Directory).
+  user_search_filter: "(&(objectClass=inetOrgPerson)(uid={username}))"
+
+  # Mapeo de atributos LDAP del directorio a los campos usados por la API.
+  # Ajuste estos nombres si su esquema de directorio difiere del estandar
+  # inetOrgPerson (por ejemplo, en Active Directory suele usarse
+  # "sAMAccountName" en lugar de "uid").
+  #
+  # memberOf: https://medium.com/@sandeepm257/openldap-understanding-member-and-memberof-attributes-8d33bbca7cb0
+  #           https://tylersguides.com/guides/openldap-memberof-overlay/
+  attributes:
+    username: "uid"
+    display_name: "cn"
+    email: "mail"
+    member_of: "memberOf"
+
+  # Lista de atributos LDAP DE TEXTO que un usuario puede modificar sobre si
+  # mismo mediante PATCH /api/v1/auth/me. Ademas de esta lista, el propio
+  # codigo rechaza SIEMPRE (aunque se incluyeran aqui por error, y ya al
+  # cargar esta configuracion, no solo en tiempo de peticion) los atributos
+  # "userPassword", "memberOf", "uid", "objectClass", "dn", "modifyTimestamp"
+  # y "jpegPhoto": esos cambios deben pasar por endpoints dedicados
+  # (POST /password para la contrasena, POST/GET /me/photo para la foto de
+  # perfil) o no ser posibles nunca por autoservicio de perfil.
+  #
+  # AVISO sobre "cn": si en el esquema LDAP de este despliegue el atributo
+  # "cn" forma parte del RDN del usuario (no es el caso habitual si el RDN
+  # es uid=..., que es lo que asume este proyecto por defecto), incluirlo
+  # aqui puede provocar el error LDAP "notAllowedOnRDN" al intentar
+  # modificarlo. Si ocurre, quite "cn" de esta lista.
+  self_service_editable_attributes:
+    - "cn"
+    - "mail"
+    - "telephoneNumber"
+    - "description"
+    - "displayName"
+    - "st"
+    - "o"
+    - "l"
+
+  # Tamano maximo, en KB, admitido para la foto de perfil subida mediante
+  # POST /api/v1/auth/me/photo (atributo LDAP binario "jpegPhoto"). No es
+  # configurable como nombre de atributo -- "jpegPhoto" es el nombre
+  # estandar del esquema inetOrgPerson (RFC 2798) para este proposito --
+  # solo su tamano maximo admitido. Si el directorio de este despliegue
+  # limita el tamano maximo de una entrada o de un valor de atributo, puede
+  # ser necesario bajar este valor; si lo admite holgadamente, puede subirse.
+  self_service_photo_max_size_kb: 200
+
+  # Cuenta de servicio OPCIONAL, distinta de bind_dn/bind_password, usada
+  # UNICAMENTE por POST /api/v1/auth/password-reset/confirm para forzar el
+  # cambio de userPassword de OTRO usuario (tras validar su token de un solo
+  # uso), no para busquedas. Necesita permiso de escritura en el directorio
+  # sobre userPassword de terceros -- un privilegio mucho mayor que el de
+  # bind_dn. Si se deja sin definir, se reutiliza bind_dn/bind_password (que
+  # entonces debe tener tambien ese permiso ampliado). Ver docs/LDAP.md.
+  # password_reset_bind_dn: "cn=svc-password-reset,ou=service-accounts,dc=midominio,dc=local"
+  # password_reset_bind_password: "${LDAP_PASSWORD_RESET_BIND_PASSWORD}"
+
+database:
+  # Motor de base de datos activo: sqlite | mariadb | postgresql.
+  # Esta plantilla usa MariaDB como ejemplo principal de despliegue en
+  # produccion.
+  engine: "mariadb"
+
+  # Bloque "sqlite" presente por coherencia con el esquema, aunque no se use
+  # mientras database.engine no sea "sqlite". SQLite no se recomienda para
+  # produccion con varios workers/procesos concurrentes.
+  sqlite:
+    # Si este servicio se ejecuta dentro del contenedor Docker oficial del
+    # proyecto, esta ruta debe apuntar dentro de "/data" (por ejemplo
+    # "/data/api.db") para que la base de datos persista entre reinicios y
+    # recreaciones del contenedor; ver docs/DOCKER.md.
+    path: "data/api.db"
+
+  mariadb:
+    host: "db.midominio.local"
+    port: 3306
+    database: "api_ldap"
+    username: "api_ldap_user"
+    password: "${DB_PASSWORD}"
+
+  # -------------------------------------------------------------------------
+  # Alternativa PostgreSQL: si prefiere usar PostgreSQL en lugar de MariaDB,
+  # descomente el bloque siguiente, complete los valores y cambie
+  # "database.engine" (mas arriba) a "postgresql". Puede dejar el bloque
+  # "mariadb" tal cual, se ignora mientras "engine" no sea "mariadb".
+  # -------------------------------------------------------------------------
+  # postgresql:
+  #   host: "db.midominio.local"
+  #   port: 5432
+  #   database: "api_ldap"
+  #   username: "api_ldap_user"
+  #   password: "${DB_PASSWORD}"
+  #   sslmode: "prefer"   # disable | allow | prefer | require | verify-ca | verify-full
+
+  # Si es "true" (por defecto), la aplicacion comprueba al arrancar que existen todas las
+  # tablas e indices necesarios y crea automaticamente los que falten (por ejemplo, tras
+  # actualizar la imagen Docker a una version que anade una tabla nueva). Para MariaDB/
+  # PostgreSQL, esto funciona gracias a los privilegios CREATE/INDEX que ya conceden por
+  # defecto los scripts sql/mariadb/00_create_db_and_user_mariadb.sql y
+  # sql/postgresql/01_schema_postgresql.sql (nunca ALTER/DROP, ver docs/DATABASE.md). Si esos
+  # privilegios se revocaran deliberadamente, ese intento fallara por permisos y la aplicacion
+  # se negara a arrancar con un mensaje claro indicando que script SQL aplicar manualmente.
+  # Ponga este valor a "false" si prefiere que la aplicacion NUNCA intente emitir una sentencia
+  # DDL, ni siquiera un intento que vaya a fallar.
+  auto_create_missing_schema: true
+
+# =============================================================================
+# Servidor SMTP, usado UNICAMENTE para el correo de restablecimiento de
+# contrasena (POST /api/v1/auth/password-reset/request). Si "host" se deja
+# vacio, ese endpoint sigue respondiendo 202 con normalidad (proteccion
+# contra enumeracion de usuarios) pero nunca llega a enviar ningun correo; el
+# fallo queda en la auditoria y en el log. Complete esta seccion para que el
+# flujo funcione de extremo a extremo.
+# =============================================================================
+smtp:
+  host: "smtp.midominio.local"
+  port: 587
+  # STARTTLS sobre una conexion inicialmente en claro (puerto habitual 587).
+  use_tls: true
+  # Igual que en "ldap": validar el certificado del servidor SMTP (por defecto
+  # false; se recomienda true) y, si lo firma una CA interna, su fichero PEM.
+  # Variables de entorno: SMTP_VERIFY_CERTIFICATE, SMTP_CA_CERTS_FILE.
+  verify_certificate: "${SMTP_VERIFY_CERTIFICATE:-false}"
+  ca_certs_file: "${SMTP_CA_CERTS_FILE:-}"
+  username: "notificaciones@midominio.local"
+  password: "${SMTP_PASSWORD}"
+  from_address: "No Responder <notificaciones@midominio.local>"
+  timeout_seconds: 10
+
+# =============================================================================
+# URL publica del frontend que consume esta API, usada UNICAMENTE para
+# construir el enlace de restablecimiento de contrasena del correo
+# ("{frontend.public_url}/reset-password?token=<token>").
+# =============================================================================
+frontend:
+  public_url: "https://selfservice.midominio.local"

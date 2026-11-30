@@ -1,0 +1,9 @@
+# =============================================================================
+# Dependencias adicionales para usar PostgreSQL como motor de base de datos
+# =============================================================================
+# Instalar con: pip install -r requirements-postgresql.txt
+-r requirements.txt
+
+# Driver de base de datos para PostgreSQL (usado por SQLAlchemy a traves de
+# la URL "postgresql+psycopg2://...").
+psycopg2-binary>=2.9.9
