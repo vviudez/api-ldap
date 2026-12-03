@@ -157,6 +157,13 @@ class GenerateApiKeyRequest(BaseModel):
         ),
         examples=[6],
     )
+    current_password: str | None = Field(
+        default=None,
+        description=(
+            "Contrasena actual del usuario. Obligatoria si la sesion se abrio con una llave de "
+            "seguridad sin contrasena; con una sesion abierta con contrasena se puede omitir."
+        ),
+    )
 
 
 class GenerateApiKeyResponse(BaseModel):

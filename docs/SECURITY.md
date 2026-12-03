@@ -273,6 +273,137 @@ especificas de este flujo:
   **no** revoca sus API keys existentes, por el mismo razonamiento de independencia de
   credenciales explicado mas arriba.
 
+## Llaves de seguridad (FIDO2/WebAuthn)
+
+Opcionales (`security.webauthn`, desactivadas por defecto) y nunca exclusivas: quien no tenga
+llave sigue entrando con contrasena, TOTP o API key, y quien la tenga puede seguir usando
+tambien esos metodos. Admite cualquier autenticador FIDO2 (YubiKey 5, Thetis FIDO2, Windows
+Hello, Touch ID, passkeys...) y las llaves U2F antiguas, estas solo como segundo factor.
+
+**Dominio (`rp_id`) y origins.** Las llaves quedan ligadas al `rp_id`; el navegador solo las
+ofrece en ese dominio y sus subdominios. Debe ser el dominio comun a todas las instancias de
+authservice y selfservice que usen esta API (p. ej. `midominio.com` para `auth.midominio.com`,
+`auth02.midominio.com` y `selfservice.midominio.com`), y asi una llave registrada en selfservice
+vale en authservice. `origins` enumera esas URLs exactas: la API exige que el origin que el
+navegador escribe en `clientDataJSON` (y que la llave firma) sea exactamente el del reto, y que
+este en la lista. Una pagina en otro subdominio del mismo `rp_id` podria pedir la llave al
+navegador, pero su respuesta llevaria su propio origin y se rechazaria. Cambiar `rp_id` obliga a
+registrar de nuevo todas las llaves. Un tenant de authservice en otro dominio necesita su propia
+API.
+
+**Que se guarda.** Solo la clave publica (`webauthn_credentials`): la privada nunca sale de la
+llave, asi que una copia de la base de datos no permite suplantar a nadie (a diferencia de las
+semillas TOTP, que hay que guardar cifradas). El `user.id` que guarda la llave es aleatorio
+(`webauthn_user_handles`), no el nombre de usuario.
+
+**Registro.** Exige sesion (no API key) y SIEMPRE la contrasena actual: una sesion robada no
+basta para anadir la llave de un atacante. Al registrar se avisa por correo al usuario (si tiene
+`mail` en LDAP y hay SMTP).
+
+**Segundo factor.** Tras la contrasena basta con tocar la llave (sin PIN). authservice la ofrece
+como alternativa al codigo TOTP; la verificacion cuenta para el limite de intentos con su propio
+contador (`webauthn:<usuario>`).
+
+**Acceso sin contrasena.** La llave identifica al usuario y exige verificacion de usuario (PIN
+o biometria): dos factores en uno, y resistente al phishing. Las opciones no llevan lista de
+llaves, asi que no revelan que usuarios existen. Solo sirve con llaves que guardan la credencial
+(`discoverable`); las U2F no. Se comprueba ademas que el usuario siga existiendo en LDAP con
+`ldap.user_search_filter`: **como no hay contrasena, el directorio no valida su bloqueo ni su
+caducidad**. Si se bloquean cuentas en LDAP, excluyalas en ese filtro (p. ej.
+`(&(objectClass=inetOrgPerson)(uid={username})(!(pwdAccountLockedTime=*)))` con ppolicy de
+OpenLDAP) o revoque sus llaves. La sesion resultante deja de valer al revocar la llave, y para
+generar API keys debe enviar la contrasena (`current_password`). El limite de intentos es por
+IP (hasta verificar la llave no se sabe de quien es).
+
+**Lo que NO revoca las llaves.** Ni el cambio de contrasena (`POST /password`) ni el
+restablecimiento por correo: la llave es la forma de recuperar la cuenta si alguien cambia la
+contrasena. Si se pierde o se sospecha de una llave, el usuario la revoca desde selfservice
+(entrando con contrasena) y se cierran las sesiones abiertas con ella.
+
+**Contador de firmas.** Si una llave devuelve un contador menor o igual que el ultimo visto (y
+alguno de los dos no es 0), se rechaza y se registra un aviso de posible llave clonada.
+
+**Modelos de llave (`allowed_aaguids`).** Si se indica, se pide la attestation al registrar y
+solo se aceptan esos modelos, y solo si la llave presenta un certificado de attestation
+(`x5c`): se rechazan `none`, U2F sin modelo y la autoatestacion `packed`, en las que el AAGUID
+no lo respalda nada. Ese certificado se valida contra las raices del modelo concreto, tomadas
+del FIDO MDS (`mds_enabled`, recomendado) y/o de `attestation_root_certs_file`; si su
+certificado lleva el AAGUID (extension `id-fido-gen-ce-aaguid`), debe coincidir con el de la
+llave. **Sin ninguna de las dos fuentes de raices el certificado no se valida** y un
+autenticador por software puede presentar uno fabricado con el AAGUID que quiera: la lista es
+entonces una politica para usuarios de buena fe, no una garantia.
+
+### FIDO Metadata Service (MDS3)
+
+Con `mds_enabled`, la API descarga cada `mds_refresh_hours` el fichero que publica la FIDO
+Alliance en `https://mds3.fidoalliance.org/` (un JWT de unos 12 MB con todos los modelos
+certificados: Yubico, Feitian, Thetis, Google, Microsoft...) y lo usa para:
+
+- **Con `allowed_aaguids`**: validar la cadena de attestation de cada llave contra las raices
+  de SU modelo (no contra las de cualquier fabricante). Un modelo de la lista que no figure en
+  el MDS no se puede registrar. Si aun no hay ningun fichero valido (primer arranque sin red),
+  el registro se rechaza ("intentalo mas tarde"): falla cerrado.
+- Ningun certificado de la cadena de attestation construida, ancla incluida (la raiz del
+  fabricante no viaja en la respuesta de la llave), puede estar declarado comprometido; una
+  raiz comprometida tampoco se usa como ancla. Si ninguna ancla es utilizable, se rechaza:
+  nunca se cae a "solo politica".
+- **Siempre**: rechazar el registro de modelos cuyo estado vigente es `REVOKED`,
+  `ATTESTATION_KEY_COMPROMISE`, `USER_VERIFICATION_BYPASS`, `USER_KEY_REMOTE_COMPROMISE` o
+  `USER_KEY_PHYSICAL_COMPROMISE` (el informe de fecha mas reciente; a igual fecha, gana el
+  compromiso) (`mds_reject_compromised`; sin lista, el AAGUID es el que
+  declara la llave, asi que solo frena a quien no lo falsea), y mostrar el nombre del modelo y,
+  si procede, un aviso en `GET /webauthn/credentials`. Las llaves ya registradas de un modelo que
+  pasa a estar comprometido **no se bloquean** (dejaria al usuario sin acceso de golpe): se
+  avisa en la lista y en el log cada vez que se usan.
+
+Verificacion del fichero (``app/services/webauthn_mds.py``), sin aceptar nada a medias:
+
+1. Cadena `x5c` de la cabecera, con el verificador RFC 5280 de `cryptography` (vigencia, CA y
+   KeyUsage de los emisores, longitud de ruta, restricciones de nombre, EKU `serverAuth`,
+   extensiones criticas desconocidas), hasta la raiz incluida en la imagen
+   (`app/resources/fido_mds_root.pem`, GlobalSign Root CA - R3, la que documenta la FIDO
+   Alliance; SHA-256 `CB:B5:22:D7:...:C9:63:C5:3B`, caduca en 2029).
+2. Certificado firmante de `mds.fidoalliance.org` (`mds_signer_hostname`, obligatorio).
+3. CRL de cada certificado de la cadena (`mds_check_crl`): firmadas por su emisor, vigentes,
+   sin fecha futura y, si son parciales (`IssuingDistributionPoint`), del punto de distribucion
+   del certificado. Las CRL viajan por http, asi que esto evita que se cuele otra CRL legitima
+   del mismo emisor que no lo incluya.
+4. Firma del JWT (RS256/PS256/ES256 y variantes; nunca `none`).
+5. Numero de secuencia (`no`) no anterior al vigente: nadie puede volver a servir un fichero
+   antiguo, anterior a una revocacion.
+
+Si algo falla se conserva el fichero anterior y se reintenta en una hora como mucho. El ultimo
+fichero valido se guarda en `mds_cache_file` para arrancar sin red; al cargarlo se repiten 1, 2
+y 4 (las CRL ya se comprobaron al descargarlo). Si las descargas siguen fallando con un fichero
+ya caducado (`nextUpdate`), se avisa en el log en cada reintento. Varios procesos o replicas que compartan el
+volumen reutilizan la copia del primero en lugar de descargar cada uno (la FIDO Alliance
+responde `429` a las descargas repetidas). La descarga se identifica con un `User-Agent`
+generico, sin datos de la instalacion.
+
+**Por que no se usa py_webauthn para la cadena**: casi 300 de las "raices" del MDS son en
+realidad certificados intermedios, y el almacen de py_webauthn solo acepta raices
+autofirmadas. La cadena se valida con OpenSSL (pyOpenSSL, ya dependencia de py_webauthn) con
+`PARTIAL_CHAIN`, que admite un intermedio de confianza como ancla.
+
+**Si la FIDO Alliance cambia de raiz** antes de una nueva version de la imagen, las descargas
+fallaran (se seguira usando la ultima copia valida y se registrara un aviso): basta indicar la
+nueva raiz en `mds_root_cert_file`.
+
+**Sesiones abiertas con llave.** Dejan de valer al revocar o eliminar la llave (se desactivan
+en ese momento y, ademas, cada peticion comprueba que la llave siga activa y sea del mismo
+usuario). Una API key no puede registrar, revocar ni eliminar llaves (`403`): una API key
+filtrada no debe poder quitar al usuario su medio de recuperar la cuenta.
+
+**Acceso sin contrasena publico.** `POST /webauthn/login/options` no exige autenticacion y
+crea un reto por llamada. Hay un tope de 5000 retos pendientes a la vez (`429` por encima) para
+que la tabla no crezca sin limite, y conviene ademas limitar el ritmo por IP por delante de la
+API (selfservice ya lo hace en su nginx). Detras de authservice, todas las peticiones llegan
+con la IP de authservice, asi que el limite por IP de la API lo comparten todos sus usuarios.
+
+**Auditoria.** `WEBAUTHN_CREDENTIAL_REGISTERED`, `WEBAUTHN_CREDENTIAL_REVOKED`,
+`WEBAUTHN_CREDENTIAL_DELETED`, `WEBAUTHN_VERIFY_SUCCESS`/`FAILURE`, y `LOGIN_SUCCESS`/`FAILURE`
+con `method=webauthn` en el acceso sin contrasena.
+
 ## Limite de intentos de autenticacion
 
 `security.auth_rate_limit` (`app.services.rate_limit_service`) limita los intentos de adivinar
@@ -336,11 +467,12 @@ Detalles de diseno:
   es `"api_key"`, no `"password"`) y deja de ser valida en cuanto la clave se revoca o caduca. Sin
   esto, una clave filtrada podria canjearse por una sesion, generar claves nuevas con ella y
   conservar el acceso aunque se revocase la original.
-- El **restablecimiento de contrasena** (`POST /password-reset/confirm`) cierra todas las sesiones
-  del usuario y revoca todas sus API keys (`ApiKeyService.revoke_all_user_api_keys`): es el flujo
-  de recuperacion de una cuenta posiblemente comprometida, y una clave creada con la contrasena
-  comprometida seguiria dando acceso. El **cambio** de contrasena (`POST /password`, con la
-  contrasena actual) solo cierra las sesiones y mantiene las API keys.
+- Ni el **restablecimiento** (`POST /password-reset/confirm`) ni el **cambio** de contrasena
+  (`POST /password`) revocan API keys ni llaves de seguridad: solo cierran las sesiones (tambien
+  las abiertas con una API key o una llave). Cambiar la contrasena es rutinario y no debe dejar
+  sin servicio las integraciones del usuario. Si el cambio se debe a una sospecha de robo o uso
+  ilicito, el usuario debe revocar el mismo sus API keys (selfservice se lo recomienda en la
+  pantalla de API keys); `ApiKeyService.revoke_all_user_api_keys` sigue disponible para ello.
 - Tanto las API keys como las sesiones tienen ademas una **caducidad temporal** (`expires_at`)
   independiente de la revocacion manual: pasado ese instante dejan de ser validas aunque nadie las
   haya revocado explicitamente.

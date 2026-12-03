@@ -65,3 +65,10 @@ cryptography>=50.0.0
 # "qrcode[pil]" instala tambien Pillow, que "qrcode" usa como motor de
 # generacion de imagenes PNG.
 qrcode[pil]>=8.2
+
+# --- Llaves de seguridad FIDO2/WebAuthn (ver app.services.webauthn_service) -
+# py_webauthn (Duo Labs): verificacion de registros y firmas WebAuthn (COSE,
+# CBOR, attestation). Como con qrcode, se usa la libreria de referencia en
+# lugar de reimplementar una verificacion criptografica delicada. Instala
+# tambien cbor2, pyOpenSSL y pyasn1.
+webauthn>=3.0.1

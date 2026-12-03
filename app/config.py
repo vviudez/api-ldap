@@ -18,13 +18,15 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import uuid
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.tls import validate_ca_certs_file
 
@@ -372,6 +374,162 @@ class SecurityAuthRateLimitConfig(BaseModel):
     max_lockout_seconds: int = Field(default=3600, ge=1)
 
 
+def _lista_separada_por_comas(value: Any) -> Any:
+    """Acepta una lista o una cadena separada por comas (asi se puede fijar desde una variable de
+    entorno, p. ej. ``WEBAUTHN_ORIGINS``); una cadena vacia es una lista vacia."""
+    if isinstance(value, str):
+        return [parte.strip() for parte in value.split(",") if parte.strip()]
+    return value
+
+
+def _host_de_origin(origin: str) -> str:
+    """Valida un origin (``https://host[:puerto]``, sin ruta) y devuelve su host."""
+    partes = urlsplit(origin)
+    if partes.scheme not in ("https", "http") or not partes.hostname:
+        raise ValueError(f"'{origin}' no es un origin valido (formato: https://host[:puerto]).")
+    if partes.path not in ("", "/") or partes.query or partes.fragment or partes.username:
+        raise ValueError(f"'{origin}' no es un origin valido: no puede llevar ruta ni parametros.")
+    if partes.scheme == "http" and partes.hostname != "localhost":
+        raise ValueError(
+            f"'{origin}': WebAuthn solo funciona en HTTPS (http solo se admite con localhost)."
+        )
+    return partes.hostname
+
+
+class SecurityWebauthnConfig(BaseModel):
+    """
+    Llaves de seguridad FIDO2/WebAuthn (YubiKey, Thetis, passkeys...) como segundo factor
+    alternativo al TOTP y como acceso sin contrasena (ver ``app.routers.webauthn`` y
+    ``app.services.webauthn_service``). Desactivado por defecto: es opcional, y quien no tenga
+    llave sigue usando contrasena, TOTP y API keys exactamente igual.
+
+    ``rp_id`` es el dominio al que quedan ligadas las llaves (el navegador solo las ofrece en ese
+    dominio y sus subdominios); ``origins`` son las URLs exactas desde las que se permite usarlas
+    -- todas las instancias de authservice y selfservice que usen esta API. Cambiar ``rp_id``
+    despues obliga a volver a registrar todas las llaves.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    # Dominio comun a todos los origins (p. ej. "midominio.com" para auth.midominio.com y
+    # selfservice.midominio.com). Obligatorio si enabled.
+    rp_id: str = ""
+    # Nombre que muestran el navegador y algunas llaves al registrar.
+    rp_name: str = "API LDAP"
+    # Origins exactos (esquema + host + puerto) de las paginas que usan las llaves.
+    origins: list[str] = Field(default_factory=list)
+    # Acceso sin contrasena (llave con PIN o biometria). Si es false, la llave solo sirve como
+    # segundo factor tras la contrasena.
+    passwordless_enabled: bool = True
+    # AAGUID (modelo de autenticador) permitidos al registrar una llave. Vacio = cualquiera.
+    allowed_aaguids: list[str] = Field(default_factory=list)
+    # Fichero PEM con los certificados raiz de los fabricantes (p. ej. la CA de attestation de
+    # Yubico) para comprobar que la llave es realmente del modelo que dice ser. Sin el, el AAGUID
+    # de allowed_aaguids es el que declara la propia llave, no una prueba.
+    attestation_root_certs_file: str | None = None
+    # FIDO Metadata Service (MDS3, ver app.services.webauthn_mds): lista firmada por la FIDO
+    # Alliance con los certificados raiz de attestation y el estado de seguridad de cada modelo.
+    # Con mds_enabled y allowed_aaguids, cada llave se valida contra las raices de SU modelo y
+    # se rechazan los modelos que la FIDO Alliance marca como comprometidos. Sin lista, solo se
+    # usa para mostrar el modelo y rechazar los comprometidos (con el AAGUID que declara la llave).
+    mds_enabled: bool = False
+    mds_url: str = "https://mds3.fidoalliance.org/"
+    # Copia local del ultimo fichero verificado: el servicio arranca sin red con ella. Debe
+    # estar en un volumen persistente (p. ej. /data/webauthn-mds3.jwt). Vacio = solo en memoria.
+    mds_cache_file: str | None = None
+    # Cada cuantas horas se descarga de nuevo (la FIDO Alliance lo publica ~1 vez al mes).
+    mds_refresh_hours: int = Field(default=24, ge=1, le=168)
+    # PEM con la raiz que firma el MDS. Vacio = la incluida en la imagen (GlobalSign Root CA - R3,
+    # app/resources/fido_mds_root.pem).
+    mds_root_cert_file: str | None = None
+    # Nombre que debe figurar en el certificado firmante (obligatorio: sin el, cualquier
+    # certificado TLS emitido bajo la misma raiz podria firmar un fichero falso).
+    mds_signer_hostname: str = "mds.fidoalliance.org"
+    # Comprobar las listas de revocacion (CRL) de la cadena firmante al descargar.
+    mds_check_crl: bool = True
+    # Rechazar el registro de modelos cuyo estado actual en el MDS indica un compromiso.
+    mds_reject_compromised: bool = True
+    # Maximo de llaves (activas o revocadas) por usuario.
+    max_credentials_per_user: int = Field(default=10, ge=1)
+    # Vigencia de cada reto (y tiempo que el navegador espera a que se toque la llave).
+    challenge_ttl_seconds: int = Field(default=180, ge=30, le=900)
+
+    @field_validator("origins", "allowed_aaguids", mode="before")
+    @classmethod
+    def _normalizar_listas(cls, value: Any) -> Any:
+        return _lista_separada_por_comas(value)
+
+    @field_validator(
+        "attestation_root_certs_file",
+        "mds_cache_file",
+        "mds_root_cert_file",
+        mode="before",
+    )
+    @classmethod
+    def _vacio_es_none(cls, value: Any) -> Any:
+        return value or None
+
+    @field_validator("mds_url")
+    @classmethod
+    def _validar_mds_url(cls, value: str) -> str:
+        if not value.lower().startswith("https://"):
+            raise ValueError("'security.webauthn.mds_url' debe ser una URL https://")
+        return value
+
+    @field_validator("allowed_aaguids")
+    @classmethod
+    def _validar_aaguids(cls, value: list[str]) -> list[str]:
+        normalizados = []
+        for aaguid in value:
+            try:
+                normalizados.append(str(uuid.UUID(aaguid)))
+            except ValueError as exc:
+                raise ValueError(
+                    f"'security.webauthn.allowed_aaguids' contiene un AAGUID no valido: '{aaguid}'"
+                ) from exc
+        return normalizados
+
+    @model_validator(mode="after")
+    def _validar_rp_y_origins(self) -> SecurityWebauthnConfig:
+        self.rp_id = self.rp_id.strip().lower()
+        self.origins = [origin.rstrip("/").lower() for origin in self.origins]
+        if not self.enabled:
+            return self
+        if not self.rp_id:
+            raise ValueError("'security.webauthn.rp_id' es obligatorio si webauthn esta activo.")
+        if not self.origins:
+            raise ValueError("'security.webauthn.origins' es obligatorio si webauthn esta activo.")
+        for origin in self.origins:
+            try:
+                host = _host_de_origin(origin)
+            except ValueError as exc:
+                raise ValueError(f"'security.webauthn.origins': {exc}") from exc
+            if host != self.rp_id and not host.endswith("." + self.rp_id):
+                raise ValueError(
+                    f"'security.webauthn.origins': '{origin}' no pertenece al dominio "
+                    f"'{self.rp_id}' (rp_id). El host de cada origin debe ser el rp_id o un "
+                    "subdominio suyo."
+                )
+        if self.attestation_root_certs_file and not os.path.isfile(
+            self.attestation_root_certs_file
+        ):
+            raise ValueError(
+                "'security.webauthn.attestation_root_certs_file' no existe: "
+                f"{self.attestation_root_certs_file}"
+            )
+        self.mds_signer_hostname = (self.mds_signer_hostname or "").strip().lower()
+        if self.mds_enabled and not self.mds_signer_hostname:
+            raise ValueError(
+                "'security.webauthn.mds_signer_hostname' es obligatorio si mds_enabled esta activo."
+            )
+        if self.mds_root_cert_file and not os.path.isfile(self.mds_root_cert_file):
+            raise ValueError(
+                f"'security.webauthn.mds_root_cert_file' no existe: {self.mds_root_cert_file}"
+            )
+        return self
+
+
 class SecurityConfig(BaseModel):
     """
     Configuracion de seguridad general de la aplicacion.
@@ -393,6 +551,7 @@ class SecurityConfig(BaseModel):
         default_factory=SecurityPasswordResetConfig
     )
     totp: SecurityTotpConfig = Field(default_factory=SecurityTotpConfig)
+    webauthn: SecurityWebauthnConfig = Field(default_factory=SecurityWebauthnConfig)
     auth_rate_limit: SecurityAuthRateLimitConfig = Field(
         default_factory=SecurityAuthRateLimitConfig
     )

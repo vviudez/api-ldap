@@ -85,6 +85,19 @@ services:
       # MAX_LOCKOUT_SECONDS; se reinicia con un login correcto o tras 24 h.
       AUTH_RATE_LIMIT_PROGRESSIVE: ${AUTH_RATE_LIMIT_PROGRESSIVE:-false}
       AUTH_RATE_LIMIT_MAX_LOCKOUT_SECONDS: ${AUTH_RATE_LIMIT_MAX_LOCKOUT_SECONDS:-3600}
+      # Llaves de seguridad FIDO2/WebAuthn (opcional, desactivado por defecto).
+      # RP_ID: dominio comun de todas las instancias de authservice/selfservice;
+      # ORIGINS: sus URLs exactas, separadas por comas. Ver docs/SECURITY.md.
+      WEBAUTHN_ENABLED: ${WEBAUTHN_ENABLED:-false}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+      WEBAUTHN_RP_NAME: ${WEBAUTHN_RP_NAME:-API LDAP}
+      WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}
+      WEBAUTHN_PASSWORDLESS: ${WEBAUTHN_PASSWORDLESS:-true}
+      WEBAUTHN_ALLOWED_AAGUIDS: ${WEBAUTHN_ALLOWED_AAGUIDS:-}
+      WEBAUTHN_ATTESTATION_ROOT_CERTS_FILE: ${WEBAUTHN_ATTESTATION_ROOT_CERTS_FILE:-}
+      WEBAUTHN_MDS_ENABLED: ${WEBAUTHN_MDS_ENABLED:-false}
+      WEBAUTHN_MDS_CACHE_FILE: ${WEBAUTHN_MDS_CACHE_FILE:-/data/webauthn-mds3.jwt}
+      WEBAUTHN_MDS_REJECT_COMPROMISED: ${WEBAUTHN_MDS_REJECT_COMPROMISED:-true}
       # Proxies de confianza para X-Forwarded-For/X-Real-IP: "*" (cualquiera),
       # lista de IPs/CIDR separadas por comas (recomendado: la del proxy
       # inverso) o "none".

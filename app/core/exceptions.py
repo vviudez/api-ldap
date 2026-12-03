@@ -246,3 +246,19 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         content={"detail": exc.detail},
         headers=exc.headers,
     )
+
+
+class WebauthnDisabledError(HTTPException):
+    """Las llaves de seguridad (``security.webauthn``) o el acceso sin contrasena estan desactivados."""
+
+    def __init__(
+        self, detail: str = "Las llaves de seguridad no estan activadas en este servidor."
+    ) -> None:
+        super().__init__(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+
+
+class WebauthnCredentialNotFoundError(HTTPException):
+    """La llave de seguridad indicada no existe o no pertenece al usuario autenticado."""
+
+    def __init__(self, detail: str = "La llave de seguridad indicada no existe.") -> None:
+        super().__init__(status_code=status.HTTP_404_NOT_FOUND, detail=detail)

@@ -36,7 +36,6 @@ from app.schemas.password_reset import (
     PasswordResetRequestRequest,
     PasswordResetRequestResponse,
 )
-from app.services.apikey_service import ApiKeyService
 from app.services.audit_service import count_recent_actions_by_ip, log_action
 from app.services.email_service import EmailService, EmailServiceError
 from app.services.ldap_service import (
@@ -223,9 +222,9 @@ def _enviar_correo_de_restablecimiento(
         "servicio de restablecimiento (nunca bind como el propio usuario, a diferencia de "
         "POST /password), invalida TODAS las sesiones activas del usuario (un reseteo por "
         "perdida de contrasena es un escenario de recuperacion de cuenta: cualquier sesion "
-        "previa podria estar comprometida), revoca TODAS sus API keys (por el mismo motivo: una "
-        "clave creada con la contrasena comprometida seguiria dando acceso) y marca el token "
-        "como usado. Se usa deliberadamente "
+        "previa podria estar comprometida) y marca el token como usado. NO revoca las API keys "
+        "ni las llaves de seguridad: el usuario decide revocarlas desde su sesion si sospecha "
+        "de un uso ilicito. Se usa deliberadamente "
         "un unico codigo (400) para 'token invalido/caducado/usado', para "
         "'new_password distinta de new_password_confirmation' y para 'LDAP rechaza la nueva "
         "contrasena por politica', en lugar de distinguirlos, para no dar pistas adicionales a "
@@ -266,10 +265,8 @@ def confirm_password_reset(
        LDAP, de forma que, aunque el paso 3 fallara por cualquier motivo, el token quede
        igualmente invalidado (mejor pedir un enlace nuevo que permitir reintentos con el mismo).
     3. Cambio de contrasena en LDAP con la cuenta de servicio de restablecimiento.
-    4. Revocacion de todas las API keys del usuario
-       (``ApiKeyService.revoke_all_user_api_keys``) y, con ellas, de las sesiones creadas a
-       partir de ellas.
-    5. Invalidacion de todas las sesiones activas del usuario.
+    4. Invalidacion de todas las sesiones activas del usuario (incluidas las abiertas con una
+       API key o con una llave de seguridad). Las API keys y las llaves NO se revocan.
     """
     ip_address = get_client_ip(request)
 
@@ -316,30 +313,24 @@ def confirm_password_reset(
         log_action(db, username, "PASSWORD_RESET_CONFIRMED", False, ip_address, str(exc))
         raise LdapUnavailableError() from exc
 
-    # El restablecimiento es el flujo de recuperacion de una cuenta posiblemente comprometida:
-    # cerrar sesiones no basta si quien tuvo la contrasena creo una API key con ella, porque la
-    # clave le seguiria dando acceso (y permitiria iniciar sesion de nuevo con ella). Se revocan
-    # todas; el usuario puede generar claves nuevas tras iniciar sesion con la nueva contrasena.
-    # Las semillas TOTP NO se tocan: son el segundo factor de OTROS sistemas, que este servicio
-    # solo verifica, y revocarlas dejaria al usuario sin acceso a ellos.
-    # Se revocan ANTES de cerrar las sesiones: si algo fallara entre ambos pasos, lo que queda
-    # hecho es lo que mas importa (una API key dura meses; una sesion, minutos).
-    apikey_service = ApiKeyService(db, settings)
-    revoked_keys_count = apikey_service.revoke_all_user_api_keys(username)
-
+    # Ni las API keys, ni las llaves de seguridad, ni las semillas TOTP se revocan aqui: un
+    # restablecimiento (como un cambio de contrasena rutinario) no debe dejar sin servicio las
+    # integraciones del usuario, y una llave es justo el medio para recuperar la cuenta si otro
+    # cambia la contrasena. Si el usuario sospecha de un uso ilicito, las revoca el desde
+    # selfservice (que se lo recomienda en la pantalla de API keys).
     session_service = SessionService(db, settings)
     invalidated_count = session_service.invalidate_all_user_sessions(username)
 
     log_action(
         db, username, "PASSWORD_RESET_CONFIRMED", True, ip_address,
-        f"sesiones_invalidadas={invalidated_count} api_keys_revocadas={revoked_keys_count}",
+        f"sesiones_invalidadas={invalidated_count}",
     )
 
     return PasswordResetConfirmResponse(
         username=username,
         message=(
             "Tu contrasena se ha restablecido correctamente. Ya puedes iniciar sesion con ella. "
-            "Por seguridad se han cerrado todas tus sesiones y revocado todas tus API keys; "
-            "si las necesitas, genera claves nuevas tras iniciar sesion."
+            "Por seguridad se han cerrado todas tus sesiones. Tus API keys siguen activas: si "
+            "crees que alguien ha usado tu cuenta, revocalas tras iniciar sesion."
         ),
     )

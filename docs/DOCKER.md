@@ -117,6 +117,11 @@ api:
     file: "/data/logs/api.log"
 ```
 
+Lo mismo con la copia local del FIDO Metadata Service, si se activa
+(`security.webauthn.mds_cache_file`, por defecto `/data/webauthn-mds3.jwt` en
+`config/config.example.yaml`): fuera de `/data` se perderia en cada recreacion y el contenedor
+tendria que descargarla de nuevo al arrancar (la FIDO Alliance limita las descargas repetidas).
+
 Si en cambio se dejan las rutas relativas que trae `config/config.example.yaml` por defecto
 (`"data/api.db"`, `"logs/api.log"`), esas rutas se resuelven relativas al directorio de trabajo
 del proceso dentro del contenedor (`/app`, el `WORKDIR` fijado en el `Dockerfile`), que **no**
@@ -171,6 +176,16 @@ prevalece:
 | `LDAP_CA_CERTS_FILE`              | *(vacia)*   | `ldap.ca_certs_file`                          |
 | `SMTP_VERIFY_CERTIFICATE`         | `false`     | `smtp.verify_certificate`                     |
 | `SMTP_CA_CERTS_FILE`              | *(vacia)*   | `smtp.ca_certs_file`                          |
+| `WEBAUTHN_ENABLED`                | `false`     | `security.webauthn.enabled`                   |
+| `WEBAUTHN_RP_ID`                  | *(vacia)*   | `security.webauthn.rp_id`                     |
+| `WEBAUTHN_RP_NAME`                | `API LDAP`  | `security.webauthn.rp_name`                   |
+| `WEBAUTHN_ORIGINS`                | *(vacia)*   | `security.webauthn.origins` (separadas por comas) |
+| `WEBAUTHN_PASSWORDLESS`           | `true`      | `security.webauthn.passwordless_enabled`      |
+| `WEBAUTHN_ALLOWED_AAGUIDS`        | *(vacia)*   | `security.webauthn.allowed_aaguids`           |
+| `WEBAUTHN_ATTESTATION_ROOT_CERTS_FILE` | *(vacia)* | `security.webauthn.attestation_root_certs_file` |
+| `WEBAUTHN_MDS_ENABLED`            | `false`     | `security.webauthn.mds_enabled`               |
+| `WEBAUTHN_MDS_CACHE_FILE`         | `/data/webauthn-mds3.jwt` | `security.webauthn.mds_cache_file` |
+| `WEBAUTHN_MDS_REJECT_COMPROMISED` | `true`      | `security.webauthn.mds_reject_compromised`    |
 
 Ver [CONFIGURATION.md](CONFIGURATION.md) para el significado de cada una.
 

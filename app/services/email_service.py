@@ -246,6 +246,24 @@ class EmailService:
         )
         self._enviar(to_address, asunto, cuerpo)
 
+    def send_webauthn_registered_email(self, to_address: str, description: str) -> None:
+        """
+        Avisa al usuario de que se ha registrado una llave de seguridad nueva en su cuenta: si no
+        ha sido el, alguien con su contrasena y una sesion abierta podria entrar con esa llave.
+
+        Raises:
+            EmailServiceError: ver :meth:`_enviar`.
+        """
+        asunto = "Nueva llave de seguridad registrada"
+        cuerpo = (
+            "Se ha registrado una nueva llave de seguridad en tu cuenta:\n\n"
+            f"    {description}\n\n"
+            "Si has sido tu, no tienes que hacer nada.\n\n"
+            "Si no la reconoces, entra en el autoservicio, revoca esa llave y cambia tu "
+            "contrasena cuanto antes.\n"
+        )
+        self._enviar(to_address, asunto, cuerpo)
+
     def send_totp_seed_email(
         self,
         to_address: str,

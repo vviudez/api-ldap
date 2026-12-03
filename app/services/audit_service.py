@@ -22,7 +22,10 @@ de datos, pero si el contrato de uso) para el campo ``action``:
 ``PROFILE_PHOTO_UPDATED``, ``PASSWORD_CHANGED``, ``PASSWORD_RESET_REQUESTED``,
 ``PASSWORD_RESET_CONFIRMED``, ``TOTP_SEED_CREATED``, ``TOTP_SEED_DELETED`` (revocacion
 logica), ``TOTP_SEED_PERMANENTLY_DELETED`` (borrado fisico), ``TOTP_VERIFY_SUCCESS``,
-``TOTP_VERIFY_FAILURE``, ``TOTP_SEED_EMAILED``, ``TOTP_SEED_EMAIL_FAILED``, ``AUTH_RATE_LIMITED``.
+``TOTP_VERIFY_FAILURE``, ``TOTP_SEED_EMAILED``, ``TOTP_SEED_EMAIL_FAILED``, ``AUTH_RATE_LIMITED``,
+``WEBAUTHN_CREDENTIAL_REGISTERED``, ``WEBAUTHN_CREDENTIAL_REVOKED``, ``WEBAUTHN_CREDENTIAL_DELETED``,
+``WEBAUTHN_VERIFY_SUCCESS``, ``WEBAUTHN_VERIFY_FAILURE``. Un acceso sin contrasena con llave se
+registra como ``LOGIN_SUCCESS``/``LOGIN_FAILURE`` con ``method=webauthn`` en el detalle.
 """
 
 from __future__ import annotations

@@ -7,6 +7,76 @@ publica la propia API (`version` en `app/main.py`, visible en `/docs` y `/openap
 Las entradas anteriores a la 1.8.0 se han reconstruido a partir del historial de git al crear
 este fichero.
 
+## 1.9.0 - 2026-12-03
+
+Llaves de seguridad FIDO2/WebAuthn (YubiKey, Thetis, passkeys...), opcionales y desactivadas por
+defecto, con validacion opcional del modelo de llave mediante el FIDO Metadata Service (MDS3).
+Las cuatro tablas nuevas se crean solas al arrancar. Para activar las llaves, anada a
+`config.yaml` el bloque `webauthn` de `config/config.example.yaml` y fije las variables
+`WEBAUTHN_*` (ver `docs/SECURITY.md`).
+
+**Un cambio afecta a todos, se usen o no las llaves:** `POST /password-reset/confirm` ya no
+revoca las API keys del usuario (sigue cerrando todas sus sesiones). Ver "Cambiado".
+
+### Anadido
+
+- Llaves de seguridad como **segundo factor** alternativo al TOTP
+  (`POST /webauthn/assertion/options` y `/assertion/verify`, que usa authservice) y como
+  **acceso sin contrasena** con PIN o biometria (`POST /webauthn/login/options` y
+  `/login/verify`, que abre una sesion igual que `POST /login`). Ninguna es exclusiva: quien no
+  tenga llave sigue entrando como siempre.
+- Gestion de llaves del usuario: registrar (exige siempre la contrasena actual), listar,
+  revocar y eliminar (`/webauthn/credentials`). Aviso por correo al registrar una llave.
+- `GET /webauthn/config` (publico): si las llaves y el acceso sin contrasena estan activos.
+- Configuracion `security.webauthn`: `rp_id` (dominio comun de todas las instancias de
+  authservice y selfservice), `origins` (sus URLs exactas, incluidas las replicas),
+  `passwordless_enabled`, `allowed_aaguids` y `attestation_root_certs_file` (restringir modelos
+  de llave), `max_credentials_per_user` y `challenge_ttl_seconds`. Variables de entorno
+  `WEBAUTHN_*` en `docker-compose.yml` y `.env.example`; para fijarlas desde el compose, anada a
+  `config.yaml` el bloque `webauthn` de `config/config.example.yaml`.
+- Tablas `webauthn_credentials`, `webauthn_user_handles`, `webauthn_challenges` y
+  `webauthn_sessions` (scripts SQL de los tres motores actualizados).
+- Dependencia `webauthn` (py_webauthn) para la verificacion criptografica.
+- **FIDO Metadata Service (MDS3)** opcional (`security.webauthn.mds_enabled`): la API descarga
+  cada dia la lista firmada por la FIDO Alliance (verificando cadena hasta GlobalSign Root CA -
+  R3, incluida en la imagen, CRL, firma y numero de secuencia) y la guarda en
+  `mds_cache_file` para arrancar sin red. Con `allowed_aaguids`, la comprobacion del modelo
+  pasa a ser una garantia: cada llave se valida contra las raices de su propio modelo. Ademas
+  rechaza el registro de modelos revocados o comprometidos y muestra el nombre del modelo
+  (`model`, `model_warning` en `GET /webauthn/credentials`). Sin dependencias nuevas.
+- Auditoria: `WEBAUTHN_CREDENTIAL_REGISTERED`, `WEBAUTHN_CREDENTIAL_REVOKED`,
+  `WEBAUTHN_CREDENTIAL_DELETED`, `WEBAUTHN_VERIFY_SUCCESS`/`FAILURE`, y `method=webauthn` en
+  `LOGIN_SUCCESS`/`LOGIN_FAILURE`.
+
+### Cambiado
+
+- **`POST /password-reset/confirm` ya no revoca las API keys** (lo hacia desde la 1.8.0). Sigue
+  cerrando todas las sesiones, incluidas las abiertas con una API key o una llave. Un
+  restablecimiento, como un cambio rutinario, no debe dejar sin servicio las integraciones del
+  usuario; si sospecha de un robo, las revoca el (selfservice se lo recomienda). El mensaje de
+  la respuesta lo indica.
+- `POST /apikeys` acepta `current_password` (opcional). Es obligatorio con una sesion abierta
+  con llave sin contrasena: generar una API key exige siempre haber demostrado la contrasena.
+  Con una sesion abierta con contrasena, todo sigue igual.
+
+### Seguridad
+
+- El acceso sin contrasena no pasa por el bind LDAP, asi que el directorio no comprueba el
+  bloqueo ni la caducidad de la cuenta: solo que el usuario siga existiendo con
+  `ldap.user_search_filter`. Si bloquea cuentas en LDAP, excluyalas en ese filtro (ver
+  `docs/SECURITY.md`).
+- Ni el cambio ni el restablecimiento de contrasena revocan las llaves: son la via para
+  recuperar la cuenta si alguien cambia la contrasena.
+- Una API key no puede registrar, revocar ni eliminar llaves (`403`).
+- Revocar o eliminar una llave desactiva las sesiones abiertas con ella; ademas cada peticion
+  comprueba que la llave siga activa y sea del mismo usuario de la sesion.
+- Con `allowed_aaguids`, solo se aceptan llaves con certificado de attestation (`x5c`); sin
+  `attestation_root_certs_file` ese certificado no se valida (ver `docs/SECURITY.md`).
+- Tope de 5000 retos de acceso sin contrasena pendientes a la vez (`429`), porque
+  `POST /webauthn/login/options` es publico.
+- El contador de firmas se actualiza de forma condicional, para que dos usos simultaneos de
+  la misma llave no lo hagan retroceder.
+
 ## 1.8.1 - 2026-11-30
 
 Mejoras menores de la revision de seguridad de la 1.8.0. No requiere cambios de configuracion:

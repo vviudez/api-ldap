@@ -159,6 +159,74 @@ CREATE TABLE IF NOT EXISTS totp_seeds (
 
 CREATE INDEX IF NOT EXISTS idx_totp_seeds_username ON totp_seeds (username);
 
+-- -----------------------------------------------------------------------------
+-- Tabla: webauthn_credentials
+-- Llaves de seguridad FIDO2/WebAuthn (YubiKey, Thetis, passkeys...) de cada
+-- usuario. Solo se guarda la clave PUBLICA. Se busca por credential_id_hash
+-- (SHA-256 del id, que puede medir mas de 1300 caracteres en base64url).
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id                   INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    username             VARCHAR(150) NOT NULL,
+    description          VARCHAR(255) NOT NULL,
+    credential_id        TEXT         NOT NULL,        -- Id de la credencial en base64url
+    credential_id_hash   VARCHAR(64)  NOT NULL UNIQUE, -- SHA-256 (hex) de credential_id
+    public_key           TEXT         NOT NULL,        -- Clave publica COSE en base64url
+    sign_count           BIGINT       NOT NULL DEFAULT 0,  -- Contador de firmas (deteccion de clones)
+    rp_id                VARCHAR(253) NOT NULL,        -- Dominio para el que se registro
+    aaguid               VARCHAR(36),               -- Modelo de autenticador (ceros si no lo revela)
+    attestation_format   VARCHAR(32),               -- none | packed | fido-u2f | tpm ...
+    transports           VARCHAR(255),              -- usb,nfc,ble,internal,hybrid...
+    discoverable         BOOLEAN,                   -- La llave guarda la credencial (sirve sin contrasena)
+    created_at           TIMESTAMP    NOT NULL,
+    last_used_at         TIMESTAMP,
+    revoked              BOOLEAN      NOT NULL DEFAULT FALSE,
+    revoked_at           TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_webauthn_credentials_username ON webauthn_credentials (username);
+
+-- -----------------------------------------------------------------------------
+-- Tabla: webauthn_user_handles
+-- Identificador opaco y aleatorio de cada usuario para WebAuthn (user.id): la
+-- llave lo guarda, por eso no es el nombre de usuario.
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS webauthn_user_handles (
+    username             VARCHAR(150) NOT NULL PRIMARY KEY,
+    user_handle          VARCHAR(64)  NOT NULL UNIQUE, -- 32 bytes aleatorios en base64url
+    created_at           TIMESTAMP    NOT NULL
+);
+
+-- -----------------------------------------------------------------------------
+-- Tabla: webauthn_challenges
+-- Retos de un solo uso de las ceremonias WebAuthn (se borran al usarse o al
+-- caducar).
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    id                   VARCHAR(64)  NOT NULL PRIMARY KEY,
+    challenge            VARCHAR(128) NOT NULL,        -- Reto en base64url
+    purpose              VARCHAR(20)  NOT NULL,        -- register | second_factor | passwordless
+    username             VARCHAR(150),              -- NULL en el acceso sin contrasena
+    origin               VARCHAR(255) NOT NULL,        -- Origin desde el que se pidio
+    created_at           TIMESTAMP    NOT NULL,
+    expires_at           TIMESTAMP    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires_at ON webauthn_challenges (expires_at);
+
+-- -----------------------------------------------------------------------------
+-- Tabla: webauthn_sessions
+-- Marca las sesiones abiertas con una llave de seguridad sin contrasena y las
+-- enlaza con la llave: dejan de valer al revocarla, y para generar API keys
+-- deben enviar la contrasena.
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS webauthn_sessions (
+    session_id           INTEGER      NOT NULL PRIMARY KEY,  -- user_sessions.id
+    credential_id        INTEGER      NOT NULL               -- webauthn_credentials.id
+);
+
+CREATE INDEX IF NOT EXISTS idx_webauthn_sessions_credential_id ON webauthn_sessions (credential_id);
+
 -- =============================================================================
 -- Vistas
 -- =============================================================================

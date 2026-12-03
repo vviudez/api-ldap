@@ -26,16 +26,33 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from typing import NamedTuple
 
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import AppConfig
 from app.core.time import utcnow
-from app.db.models import ApiKey, ApiKeySession, UserSession
+from app.db.models import (
+    ApiKey,
+    ApiKeySession,
+    UserSession,
+    WebauthnCredential,
+    WebauthnSession,
+)
 from app.services.security import generate_session_token, hash_secret
 
 logger = logging.getLogger(__name__)
+
+
+class SesionValidada(NamedTuple):
+    """Resultado de :meth:`SessionService.validate_session_with_origin`."""
+
+    record: UserSession
+    # ApiKey.id si la sesion se abrio con una API key; None si no.
+    api_key_id: int | None
+    # WebauthnCredential.id si la sesion se abrio con una llave sin contrasena; None si no.
+    webauthn_credential_id: int | None = None
 
 
 class SessionService:
@@ -61,6 +78,7 @@ class SessionService:
         ip_address: str | None,
         user_agent: str | None,
         api_key_id: int | None = None,
+        webauthn_credential_id: int | None = None,
     ) -> tuple[UserSession, str]:
         """
         Crea y persiste una nueva sesion para ``username``.
@@ -91,6 +109,10 @@ class SessionService:
                 una API key en lugar de con contrasena. La sesion queda enlazada a esa clave
                 (tabla ``api_key_sessions``, ver :class:`app.db.models.ApiKeySession`): no podra
                 generar API keys y dejara de valer en cuanto la clave se revoque o caduque.
+            webauthn_credential_id: ``WebauthnCredential.id`` de la llave de seguridad usada en
+                un acceso sin contrasena. La sesion queda enlazada a ella (tabla
+                ``webauthn_sessions``): para generar API keys tendra que enviar la contrasena, y
+                dejara de valer en cuanto la llave se revoque o se elimine.
 
         Returns:
             Tupla ``(registro_orm, token_en_claro)``. El token en claro es
@@ -117,12 +139,17 @@ class SessionService:
         )
 
         self.db.add(record)
-        if api_key_id is not None:
+        if api_key_id is not None or webauthn_credential_id is not None:
             # flush() asigna record.id sin cerrar la transaccion: la sesion y su enlace con la API
             # key se confirman juntos, de modo que nunca puede quedar una sesion creada con API
             # key sin marcar como tal (que se trataria como una sesion de contrasena).
             self.db.flush()
-            self.db.add(ApiKeySession(session_id=record.id, api_key_id=api_key_id))
+            if api_key_id is not None:
+                self.db.add(ApiKeySession(session_id=record.id, api_key_id=api_key_id))
+            if webauthn_credential_id is not None:
+                self.db.add(
+                    WebauthnSession(session_id=record.id, credential_id=webauthn_credential_id)
+                )
         self.db.commit()
         self.db.refresh(record)
 
@@ -136,6 +163,14 @@ class SessionService:
         link = self.db.get(ApiKeySession, session_id)
         return link.api_key_id if link is not None else None
 
+    def get_origin_webauthn_credential_id(self, session_id: int) -> int | None:
+        """
+        Devuelve el ``WebauthnCredential.id`` de la llave con la que se abrio la sesion sin
+        contrasena, o ``None`` si se abrio de otra forma.
+        """
+        link = self.db.get(WebauthnSession, session_id)
+        return link.credential_id if link is not None else None
+
     def validate_session(self, token: str) -> UserSession | None:
         """
         Igual que :meth:`validate_session_with_origin`, pero devuelve solo el registro de la
@@ -144,9 +179,7 @@ class SessionService:
         resultado = self.validate_session_with_origin(token)
         return resultado[0] if resultado is not None else None
 
-    def validate_session_with_origin(
-        self, token: str
-    ) -> tuple[UserSession, int | None] | None:
+    def validate_session_with_origin(self, token: str) -> SesionValidada | None:
         """
         Valida un token de sesion recibido en claro (tipicamente desde la
         cookie configurada en ``api.session.cookie_name``) y, si es valido,
@@ -179,11 +212,14 @@ class SessionService:
         Args:
             token: Token de sesion en claro tal como lo envia el cliente.
 
+        Si se abrio con una llave de seguridad sin contrasena, se exige que esa llave siga
+        registrada y sin revocar.
+
         Returns:
-            Tupla ``(registro, api_key_id_de_origen)`` si la sesion es valida, donde el segundo
-            elemento es el ``ApiKey.id`` con el que se creo la sesion o ``None`` si se creo con
-            contrasena (se devuelve aqui para no tener que volver a consultarlo); ``None`` si la
-            sesion no es valida.
+            :class:`SesionValidada` ``(registro, api_key_id, webauthn_credential_id)`` si la
+            sesion es valida -- los dos ultimos indican con que se abrio (``None`` ambos:
+            contrasena), y se devuelven aqui para no tener que volver a consultarlo --; ``None``
+            si la sesion no es valida.
         """
         token_hash = hash_secret(token, pepper=self.config.security.secret_key)
 
@@ -205,6 +241,15 @@ class SessionService:
         if api_key_id is not None:
             api_key = self.db.get(ApiKey, api_key_id)
             if api_key is None or api_key.revoked or api_key.expires_at <= utcnow():
+                return None
+
+        # Igual con una sesion abierta con una llave de seguridad sin contrasena.
+        webauthn_credential_id = self.get_origin_webauthn_credential_id(record.id)
+        if webauthn_credential_id is not None:
+            llave = self.db.get(WebauthnCredential, webauthn_credential_id)
+            # Tambien se comprueba el propietario: si la llave se eliminara y su id se
+            # reutilizase (SQLite sin AUTOINCREMENT), la sesion no debe revivir.
+            if llave is None or llave.revoked or llave.username != record.username:
                 return None
 
         # Se captura el id ANTES del intento de commit (no se lee "record.id" dentro del except,
@@ -237,7 +282,7 @@ class SessionService:
                 exc,
             )
 
-        return record, api_key_id
+        return SesionValidada(record, api_key_id, webauthn_credential_id)
 
     def invalidate_session(self, token: str) -> bool:
         """

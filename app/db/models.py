@@ -15,7 +15,7 @@ registros).
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, false, true
+from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, String, Text, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -204,7 +204,9 @@ class AuditLog(Base):
     PROFILE_QUERY, PROFILE_UPDATED, PROFILE_PHOTO_UPDATED, PASSWORD_CHANGED,
     PASSWORD_RESET_REQUESTED, PASSWORD_RESET_CONFIRMED, TOTP_SEED_CREATED,
     TOTP_SEED_DELETED (revocacion logica), TOTP_SEED_PERMANENTLY_DELETED (borrado fisico),
-    TOTP_VERIFY_SUCCESS, TOTP_VERIFY_FAILURE, TOTP_SEED_EMAILED, TOTP_SEED_EMAIL_FAILED, AUTH_RATE_LIMITED.
+    TOTP_VERIFY_SUCCESS, TOTP_VERIFY_FAILURE, TOTP_SEED_EMAILED, TOTP_SEED_EMAIL_FAILED, AUTH_RATE_LIMITED,
+    WEBAUTHN_CREDENTIAL_REGISTERED, WEBAUTHN_CREDENTIAL_REVOKED, WEBAUTHN_CREDENTIAL_DELETED,
+    WEBAUTHN_VERIFY_SUCCESS, WEBAUTHN_VERIFY_FAILURE.
     """
 
     __tablename__ = "audit_log"
@@ -356,3 +358,112 @@ class TotpSeed(Base):
             f"<TotpSeed id={self.id} username={self.username!r} algorithm={self.algorithm!r} "
             f"revoked={self.revoked}>"
         )
+
+
+class WebauthnCredential(Base):
+    """
+    Llave de seguridad FIDO2/WebAuthn (YubiKey, Thetis, passkey...) registrada por un usuario
+    (ver ``app.services.webauthn_service``). Solo se guarda la clave PUBLICA: la privada nunca sale
+    de la llave, asi que una copia de esta tabla no permite suplantar a nadie.
+
+    ``credential_id`` puede medir hasta 1023 bytes (mas de 1300 caracteres en base64url), demasiado
+    para un indice UNIQUE en MariaDB: se busca por ``credential_id_hash`` (SHA-256 en hexadecimal).
+    """
+
+    __tablename__ = "webauthn_credentials"
+    __table_args__ = (Index("idx_webauthn_credentials_username", "username"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(150), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # Id de la credencial en base64url, tal como lo devuelve el navegador.
+    credential_id: Mapped[str] = mapped_column(Text, nullable=False)
+    credential_id_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # Clave publica COSE en base64url.
+    public_key: Mapped[str] = mapped_column(Text, nullable=False)
+    # Contador de firmas de la llave (deteccion de llaves clonadas). Hasta 2^32-1.
+    sign_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    # Dominio (rp_id) para el que se registro: solo vale para ese dominio.
+    rp_id: Mapped[str] = mapped_column(String(253), nullable=False)
+    # Modelo de autenticador (puede ser todo ceros si la llave no lo revela).
+    aaguid: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    # Formato de attestation recibido ("none", "packed", "fido-u2f"...).
+    attestation_format: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # Transportes declarados por el navegador ("usb,nfc"...), para indicarselos al pedir la llave.
+    transports: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # True si la llave guarda la credencial (credencial "residente"/passkey) y por tanto sirve para
+    # el acceso sin contrasena; None si el navegador no lo indico.
+    discoverable: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    revoked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    def __repr__(self) -> str:  # pragma: no cover - solo para depuracion
+        return (
+            f"<WebauthnCredential id={self.id} username={self.username!r} "
+            f"revoked={self.revoked}>"
+        )
+
+
+class WebauthnUserHandle(Base):
+    """
+    Identificador opaco (``user.id`` de WebAuthn) de cada usuario. La especificacion pide que no
+    contenga datos personales, porque la llave lo guarda y lo devuelve: por eso es aleatorio y no
+    el nombre de usuario. En el acceso sin contrasena, la llave lo devuelve y se comprueba que
+    coincide con el propietario de la credencial.
+    """
+
+    __tablename__ = "webauthn_user_handles"
+
+    username: Mapped[str] = mapped_column(String(150), primary_key=True)
+    # 32 bytes aleatorios en base64url.
+    user_handle: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class WebauthnChallenge(Base):
+    """
+    Reto de un solo uso de una ceremonia WebAuthn (registro, segundo factor o acceso sin
+    contrasena). Se borra al usarse (``DELETE`` atomico: no puede canjearse dos veces) y caduca a
+    los ``security.webauthn.challenge_ttl_seconds``.
+    """
+
+    __tablename__ = "webauthn_challenges"
+    __table_args__ = (Index("idx_webauthn_challenges_expires_at", "expires_at"),)
+
+    # Identificador que se entrega al cliente para devolverlo con la respuesta de la llave.
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # Reto en base64url (lo que firma la llave, dentro de clientDataJSON).
+    challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    # "register", "second_factor" o "passwordless".
+    purpose: Mapped[str] = mapped_column(String(20), nullable=False)
+    # Usuario al que se ligo el reto (None en el acceso sin contrasena: aun no se sabe quien es).
+    username: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    # Origin desde el que se pidio: la respuesta de la llave debe venir exactamente de el.
+    origin: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class WebauthnSession(Base):
+    """
+    Marca las sesiones abiertas con una llave de seguridad sin contrasena
+    (``POST /api/v1/auth/webauthn/login/verify``) y las enlaza con la llave usada, igual que
+    ``ApiKeySession`` con las API keys. Con fila aqui, la sesion:
+      - tiene ``credential="webauthn"`` en ``CurrentUser``: para generar API keys debe enviar la
+        contrasena del usuario (``current_password``);
+      - deja de valer en cuanto se revoca o elimina su llave.
+    """
+
+    __tablename__ = "webauthn_sessions"
+    __table_args__ = (Index("idx_webauthn_sessions_credential_id", "credential_id"),)
+
+    # Mismo valor que user_sessions.id.
+    session_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    # webauthn_credentials.id.
+    credential_id: Mapped[int] = mapped_column(Integer, nullable=False)

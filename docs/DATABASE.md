@@ -154,6 +154,43 @@ semillas activas del usuario, no contra una unica fila "la" del usuario (ver
 
 Indices: `idx_totp_seeds_username` (`username`).
 
+### Tablas de llaves de seguridad (WebAuthn)
+
+Cuatro tablas para las llaves FIDO2/WebAuthn (ver [SECURITY.md](SECURITY.md#llaves-de-seguridad-fido2webauthn)).
+Se crean solas al arrancar, como cualquier tabla nueva.
+
+**`webauthn_credentials`**: una fila por llave registrada. Solo la clave **publica**.
+
+| Columna              | Tipo            | Restricciones               | Descripcion |
+|----------------------|-----------------|-----------------------------|-------------|
+| `id`                 | `INTEGER`       | PK, autoincremental         | Identificador interno (el que usan los endpoints). |
+| `username`           | `VARCHAR(150)`  | `NOT NULL`                  | Propietario. |
+| `description`        | `VARCHAR(255)`  | `NOT NULL`                  | Nombre elegido por el usuario. |
+| `credential_id`      | `TEXT`          | `NOT NULL`                  | Id de la credencial en base64url (hasta ~1366 caracteres). |
+| `credential_id_hash` | `VARCHAR(64)`   | `NOT NULL UNIQUE`           | SHA-256 de `credential_id`, para buscar por un indice (MariaDB no indexa un `TEXT` tan largo). |
+| `public_key`         | `TEXT`          | `NOT NULL`                  | Clave publica COSE en base64url. |
+| `sign_count`         | `BIGINT`        | `NOT NULL DEFAULT 0`        | Contador de firmas de la llave; si retrocede, se rechaza (posible clon). |
+| `rp_id`              | `VARCHAR(253)`  | `NOT NULL`                  | Dominio para el que se registro. |
+| `aaguid`             | `VARCHAR(36)`   | `NULL`                      | Modelo de autenticador (todo ceros si no lo revela). |
+| `attestation_format` | `VARCHAR(32)`   | `NULL`                      | `none`, `packed`, `fido-u2f`... |
+| `transports`         | `VARCHAR(255)`  | `NULL`                      | `usb,nfc,ble,internal,hybrid`... |
+| `discoverable`       | `BOOLEAN`       | `NULL`                      | La llave guarda la credencial: sirve para entrar sin contrasena. |
+| `created_at`, `last_used_at`, `revoked`, `revoked_at` | | | Como en `totp_seeds`. |
+
+Indices: `idx_webauthn_credentials_username` (`username`).
+
+**`webauthn_user_handles`**: `username` (PK) -> `user_handle` (`VARCHAR(64)`, `UNIQUE`), un
+identificador aleatorio por usuario que la llave guarda en lugar del nombre de usuario.
+
+**`webauthn_challenges`**: retos de un solo uso (`id` PK, `challenge`, `purpose`
+`register`/`second_factor`/`passwordless`, `username` o `NULL`, `origin`, `created_at`,
+`expires_at`). Se borran al usarse y, los caducados, al crear uno nuevo. Indice
+`idx_webauthn_challenges_expires_at`.
+
+**`webauthn_sessions`**: `session_id` (PK, `user_sessions.id`) -> `credential_id`
+(`webauthn_credentials.id`). Marca las sesiones abiertas con una llave sin contrasena, igual
+que `api_key_sessions` con las API keys. Indice `idx_webauthn_sessions_credential_id`.
+
 ## Vistas
 
 Presentes en los tres motores (adaptando la sintaxis de fecha propia de cada uno):

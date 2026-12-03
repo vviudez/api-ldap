@@ -15,18 +15,28 @@ y gestion de sesiones para otras aplicaciones internas. Sus responsabilidades pr
   de autoservicio, cada una con su propia descripcion y algoritmo HMAC (SHA1 por defecto, o
   SHA256/SHA512 si se solicita), comprobando un codigo recibido contra todas las semillas activas
   del usuario.
+- **Verificar llaves de seguridad FIDO2/WebAuthn** (YubiKey, Thetis, passkeys...), opcionales:
+  como segundo factor alternativo al TOTP y para entrar sin contrasena (llave con PIN o
+  biometria). Opcionalmente, con el FIDO Metadata Service (MDS3), comprueba que cada llave es
+  del modelo que dice ser y rechaza los modelos comprometidos. Desactivadas por defecto; ver
+  [SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md#llaves-de-seguridad-fido2webauthn).
 - **Registrar en una tabla de auditoria** los eventos de seguridad relevantes (inicios de sesion,
   cierres de sesion, creacion/revocacion de API keys, consultas de grupos).
 - **Limitar los intentos de autenticacion** (login, contrasena actual y verificacion TOTP): por
   defecto, 3 intentos fallidos por usuario (30 por IP) y bloqueo de 1 minuto, configurable desde
   `config.yaml` o el `docker-compose.yml`.
 
-Version actual: **1.8.1**. Los cambios de cada version, y lo que hay que revisar antes de
+Version actual: **1.9.0**. Los cambios de cada version, y lo que hay que revisar antes de
 actualizar, estan en [CHANGELOG.md](https://github.com/vviudez/api-ldap/blob/main/CHANGELOG.md).
 
 Codigo fuente y documentacion: <https://github.com/vviudez/api-ldap>. Imagen Docker
 (amd64 y arm64): [`vviudez/api-ldap`](https://hub.docker.com/r/vviudez/api-ldap).
 
+> **Actualizando desde 1.8.x:** revise las notas de la [1.9.0](https://github.com/vviudez/api-ldap/blob/main/CHANGELOG.md#190---2026-12-03).
+> El restablecimiento de contrasena por email ya no revoca las API keys (solo cierra las
+> sesiones), y para usar las llaves de seguridad hay que anadir a `config.yaml` el bloque
+> `webauthn` de `config/config.example.yaml`.
+>
 > **Actualizando desde 1.7.x:** revise las notas de la [1.8.0](https://github.com/vviudez/api-ldap/blob/main/CHANGELOG.md#180---2026-11-30).
 > En particular, el nuevo limite de intentos esta activo por defecto, y la validacion del
 > certificado de LDAP/SMTP es configurable (`verify_certificate`, desactivada por defecto; se
@@ -56,8 +66,8 @@ Codigo fuente y documentacion: <https://github.com/vviudez/api-ldap>. Imagen Doc
                    Autenticacion  |         |  Persistencia
                    de usuarios    |         |  (api_keys, user_sessions,
                    (doble bind,   |         |   api_key_sessions,
-                    LDAPS/        |         |   totp_seeds, audit_log)
-                    STARTTLS)     |         |
+                    LDAPS/        |         |   totp_seeds, webauthn_*,
+                    STARTTLS)     |         |   audit_log)
                                   v         v
                      +------------------+  +----------------------------+
                      |  Servidor(es)    |  |  Base de datos             |
@@ -65,6 +75,10 @@ Codigo fuente y documentacion: <https://github.com/vviudez/api-ldap>. Imagen Doc
                      |  compatible      |  |  PostgreSQL (segun config) |
                      +------------------+  +----------------------------+
 ```
+
+Si se activa el FIDO Metadata Service (`security.webauthn.mds_enabled`), la API se conecta
+ademas a `https://mds3.fidoalliance.org/` y a `http://crl.globalsign.com/` una vez al dia (ver
+[docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md#fido-metadata-service-mds3)).
 
 La API nunca guarda contrasenas de usuario ni valores en claro de API keys o tokens de sesion:
 solo un hash HMAC-SHA256 de estos ultimos (ver [docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md)).
@@ -83,8 +97,8 @@ Todos ellos viven bajo el prefijo `/api/v1/auth`:
 | GET    | `/me/photo`               | Devuelve la foto de perfil actual (`Content-Type: image/jpeg`), lista para usar como `src` de un `<img>`. |
 | POST   | `/password`               | Cambia la propia contrasena LDAP (requiere la contrasena actual; invalida todas las sesiones). |
 | POST   | `/password-reset/request` | **Publico** (sin autenticacion). Solicita un restablecimiento de contrasena por email; siempre responde igual, exista o no el email. |
-| POST   | `/password-reset/confirm` | **Publico** (sin autenticacion). Confirma el restablecimiento con el token recibido por email; cierra las sesiones y revoca las API keys del usuario. |
-| POST   | `/apikeys`                | Genera una nueva API key de larga duracion. Requiere una sesion iniciada con contrasena (no con una API key). |
+| POST   | `/password-reset/confirm` | **Publico** (sin autenticacion). Confirma el restablecimiento con el token recibido por email; cierra las sesiones del usuario; no revoca sus API keys ni sus llaves. |
+| POST   | `/apikeys`                | Genera una nueva API key de larga duracion. No admite sesiones abiertas con una API key; con una sesion abierta con llave de seguridad exige ademas `current_password`. |
 | GET    | `/apikeys`                | Lista las API keys (activas, caducadas o revocadas) del usuario.          |
 | DELETE | `/apikeys/{key_id}`       | Revoca una API key propiedad del usuario autenticado.                    |
 | POST   | `/totp/seeds`             | Genera una nueva semilla TOTP (RFC 6238) para el usuario autenticado.     |
@@ -94,6 +108,12 @@ Todos ellos viven bajo el prefijo `/api/v1/auth`:
 | DELETE | `/totp/seeds/{seed_id}/permanent` | Elimina definitivamente una semilla TOTP (sin posibilidad de recuperacion). |
 | POST   | `/totp/verify`            | Verifica un codigo TOTP contra todas las semillas activas del usuario.    |
 | POST   | `/logoff`                 | Cierra sesion: invalida todas las sesiones activas del usuario.          |
+| GET    | `/webauthn/config`        | **Publico**. Si las llaves de seguridad y el acceso sin contrasena estan activos. |
+| POST   | `/webauthn/credentials/options` + `/webauthn/credentials` | Registra una llave de seguridad (exige la contrasena actual; no con una API key). |
+| GET    | `/webauthn/credentials`   | Lista las llaves del usuario (con el modelo y avisos de seguridad si se usa el FIDO MDS). |
+| DELETE | `/webauthn/credentials/{id}` (`/permanent`) | Revoca (o elimina) una llave y cierra las sesiones abiertas con ella. |
+| POST   | `/webauthn/assertion/options` + `/verify` | Llave de seguridad como segundo factor, alternativa al TOTP. |
+| POST   | `/webauthn/login/options` + `/verify` | **Publico**. Acceso sin contrasena con una llave con PIN o biometria; misma respuesta que `/login`. |
 
 Ademas, la API expone `GET /api/v1/health` como comprobacion de vida del servicio (sin
 autenticacion). El detalle completo de peticiones/respuestas esta en
@@ -181,7 +201,14 @@ Indique tambien en `api.trusted_proxies` (`API_TRUSTED_PROXIES`) la IP del proxy
 valor por defecto (`"*"`), cualquiera que llegue a la API sin pasar por el proxy (o a traves de
 un proxy que anade a `X-Forwarded-For` en lugar de sobrescribirla) puede falsear su IP en la
 auditoria y en el limite de intentos por IP (ver
-[docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md#proxies-de-confianza-apitrusted_proxies)).
+[docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md#proxies-de-confianza-apitrusted_proxies)). Si la usa
+authservice (que reenvia la IP del navegador en `X-Forwarded-For` desde su 1.6.0), incluya
+tambien la IP de authservice: si no, la auditoria y los limites por IP veran a todos sus usuarios
+con la misma IP.
+
+Con las llaves de seguridad, `WEBAUTHN_RP_ID` es el dominio comun de todas las instancias de
+authservice y selfservice y `WEBAUTHN_ORIGINS` la lista de sus URLs exactas, replicas incluidas
+(ver [docs/SECURITY.md](https://github.com/vviudez/api-ldap/blob/main/docs/SECURITY.md#llaves-de-seguridad-fido2webauthn)).
 
 ## Licencia
 

@@ -1,14 +1,14 @@
 """
 Tests de las sesiones creadas con una API key (``POST /login`` con ``api_key``) y de la
-revocacion de API keys en el restablecimiento de contrasena.
+conservacion de las API keys en el restablecimiento de contrasena.
 
 Escenarios de seguridad cubiertos:
 
 - A1: una API key canjeada por una sesion en ``/login`` NO debe poder generar API keys nuevas
   (si pudiera, una clave filtrada bastaria para crear otras y conservar el acceso aunque se
   revocase la original), y esa sesion debe dejar de valer en cuanto la clave se revoca o caduca.
-- A2: ``POST /password-reset/confirm`` (recuperacion de una cuenta posiblemente comprometida)
-  debe revocar todas las API keys del usuario, y con ellas las sesiones creadas a partir de ellas.
+- A2: ``POST /password-reset/confirm`` cierra todas las sesiones del usuario (incluidas las
+  creadas con una API key) pero NO revoca sus API keys.
 """
 
 from __future__ import annotations
@@ -250,8 +250,8 @@ class TestSesionCreadaConApiKey:
         assert respuesta.status_code == 401
 
 
-class TestResetDePasswordRevocaApiKeys:
-    def test_revoca_las_claves_y_las_sesiones_creadas_con_ellas(
+class TestResetDePasswordMantieneApiKeys:
+    def test_mantiene_las_claves_y_cierra_las_sesiones(
         self,
         client: TestClient,
         mock_ldap_get_user,
@@ -279,20 +279,9 @@ class TestResetDePasswordRevocaApiKeys:
             },
         )
         assert respuesta.status_code == 200
-        assert "API keys" in respuesta.json()["message"]
+        assert "API keys siguen activas" in respuesta.json()["message"]
 
-        # La API key ya no sirve, ni directamente ni para volver a iniciar sesion...
-        assert (
-            client.get(f"{_BASE}/groups", headers={"X-API-Key": clave["api_key"]}).status_code
-            == 401
-        )
-        assert (
-            client.post(
-                f"{_BASE}/login", json={"username": "jdoe", "api_key": clave["api_key"]}
-            ).status_code
-            == 401
-        )
-        # ...y la sesion creada con ella tampoco.
+        # La sesion abierta con la API key se cierra, como todas...
         client.cookies.clear()
         assert (
             client.get(
@@ -300,11 +289,16 @@ class TestResetDePasswordRevocaApiKeys:
             ).status_code
             == 401
         )
-        # Ninguna clave de jdoe queda activa.
+        # ...pero la API key sigue valiendo (decision del usuario: un restablecimiento no debe
+        # dejar sin servicio sus integraciones; las revoca el si sospecha de un uso ilicito).
+        assert (
+            client.get(f"{_BASE}/groups", headers={"X-API-Key": clave["api_key"]}).status_code
+            == 200
+        )
         db_session.expire_all()
         assert (
             db_session.query(ApiKey)
-            .filter(ApiKey.username == "jdoe", ApiKey.revoked.is_(False))
+            .filter(ApiKey.key_id == clave["key_id"], ApiKey.revoked.is_(False))
             .count()
-            == 0
+            == 1
         )

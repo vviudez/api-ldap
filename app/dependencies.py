@@ -72,22 +72,29 @@ class CurrentUser:
             API keys: ``auth_method`` no basta, porque una API key puede canjearse en
             ``/login`` por una sesion (``auth_method="session"``), y sin esta
             distincion una clave filtrada bastaria para crear otras y conservar el
-            acceso aunque se revocase la original.
+            acceso aunque se revocase la original. ``"webauthn"``: sesion abierta con una
+            llave de seguridad sin contrasena (``POST /webauthn/login/verify``); para generar
+            API keys debe enviar ademas la contrasena.
     """
 
     username: str
     auth_method: Literal["session", "api_key"]
-    credential: Literal["password", "api_key"]
+    credential: Literal["password", "api_key", "webauthn"]
 
 
 def _current_user_from_session(
-    session_record: UserSession, origin_api_key_id: int | None
+    session_record: UserSession,
+    origin_api_key_id: int | None,
+    origin_webauthn_credential_id: int | None = None,
 ) -> CurrentUser:
     """Construye el :class:`CurrentUser` de una sesion ya validada, segun como se creo."""
+    credential: Literal["password", "api_key", "webauthn"] = "password"
+    if origin_api_key_id is not None:
+        credential = "api_key"
+    elif origin_webauthn_credential_id is not None:
+        credential = "webauthn"
     return CurrentUser(
-        username=session_record.username,
-        auth_method="session",
-        credential="api_key" if origin_api_key_id is not None else "password",
+        username=session_record.username, auth_method="session", credential=credential
     )
 
 

@@ -175,6 +175,9 @@ Edite `config/config.yaml` para ajustar, como minimo:
   `ldap.user_search_filter` a su directorio real.
 - `database.engine` y el bloque correspondiente (`sqlite`, `mariadb` o `postgresql`).
 - `api.allowed_ips` con las IPs o redes CIDR autorizadas a consumir la API.
+- Opcional: `security.webauthn` para las llaves de seguridad FIDO2 (`rp_id`, `origins` y, si se
+  quiere comprobar el modelo de cada llave, `mds_enabled`); ver
+  [SECURITY.md](SECURITY.md#llaves-de-seguridad-fido2webauthn).
 
 El detalle completo de cada clave esta en [CONFIGURATION.md](CONFIGURATION.md).
 

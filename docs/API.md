@@ -154,12 +154,17 @@ autenticadas con una API key (`X-API-Key` o Bearer) como las que usan una sesion
 `POST /login` con una API key: si no, una clave filtrada bastaria para generar otras y conservar
 el acceso aunque se revocase la original.
 
-**Request** (cuerpo `GenerateApiKeyRequest`, ambos campos opcionales):
+Con una sesion abierta con una **llave de seguridad sin contrasena**
+(`POST /webauthn/login/verify`) hay que enviar ademas `current_password`: generar una API key
+exige siempre haber demostrado la contrasena del usuario.
+
+**Request** (cuerpo `GenerateApiKeyRequest`, todos los campos opcionales):
 
 ```json
 {
   "description": "Script de backups nocturno",
-  "expiration_months": 6
+  "expiration_months": 6,
+  "current_password": "solo si se entro con una llave de seguridad"
 }
 ```
 
@@ -186,8 +191,10 @@ Si no se indica `expiration_months`, se usa el valor por defecto de la configura
 | Codigo | Motivo                                          |
 |--------|-----------------------------------------------------|
 | 201    | API key creada correctamente.                       |
-| 401    | No se ha proporcionado autenticacion valida.         |
-| 403    | Se ha intentado generar la clave con una API key, o con una sesion iniciada con una API key, en lugar de con una sesion iniciada con contrasena. |
+| 401    | No se ha proporcionado autenticacion valida, o `current_password` incorrecta. |
+| 403    | Se ha intentado generar la clave con una API key, o con una sesion iniciada con una API key, en lugar de con una sesion iniciada con contrasena; o falta `current_password` en una sesion abierta con llave de seguridad. |
+| 429    | Demasiadas contrasenas incorrectas (`security.auth_rate_limit`). |
+| 503    | El directorio LDAP no esta disponible (al comprobar `current_password`). |
 | 422    | El cuerpo de la peticion no cumple el esquema.       |
 
 ## `GET /api/v1/auth/apikeys`
@@ -467,6 +474,54 @@ error) con `"valid": false` y `"seed_id"`/`"description"` a `null`.
 | 429    | Demasiados codigos incorrectos (`security.auth_rate_limit`): reintente tras los segundos de la cabecera `Retry-After`. |
 | 422    | `token` no cumple el formato esperado (solo digitos, 6 a 8 caracteres). |
 
+## Llaves de seguridad (WebAuthn): `/api/v1/auth/webauthn/...`
+
+Llaves FIDO2/WebAuthn (YubiKey, Thetis, passkeys...) como segundo factor alternativo al TOTP y
+como acceso sin contrasena. Solo con `security.webauthn.enabled` (si no, `404`); ver
+[SECURITY.md](SECURITY.md#llaves-de-seguridad-fido2webauthn).
+
+Cada ceremonia tiene dos pasos: pedir las **opciones** (que incluyen un reto de un solo uso,
+`challenge_id`) y enviar la **respuesta de la llave**. Las opciones (`public_key`) son las de
+`navigator.credentials.create()`/`get()` en JSON, con los binarios en base64url; la respuesta
+(`credential`) es el `PublicKeyCredential` en JSON (`credential.toJSON()`, o lo que devuelve
+`@simplewebauthn/browser`). `origin` es la URL (`https://host[:puerto]`) de la pagina donde se
+usa la llave, y debe estar en `security.webauthn.origins`.
+
+| Metodo y ruta | Autenticacion | Para que |
+|---|---|---|
+| `GET /webauthn/config` | Publico | `{enabled, passwordless_enabled, rp_id}`: si el cliente debe ofrecer las llaves. |
+| `POST /webauthn/credentials/options` | Sesion (no API key) | Inicio del registro. Cuerpo `{origin, current_password}`: exige SIEMPRE la contrasena. |
+| `POST /webauthn/credentials` | Sesion (no API key) | Fin del registro. Cuerpo `{challenge_id, credential, description}`. `201` con la llave. Avisa por correo al usuario si hay SMTP. |
+| `GET /webauthn/credentials` | Sesion, bearer o API key | Historico de llaves (activas y revocadas). Nunca incluye la clave publica ni el id. Con `mds_enabled`, `model` (nombre del modelo segun la FIDO Alliance) y `model_warning` (si el modelo tiene un problema de seguridad conocido); si no, `null`. |
+| `DELETE /webauthn/credentials/{id}` | Sesion o bearer (no API key) | Revoca la llave y cierra las sesiones abiertas con ella. `403` con una API key. |
+| `DELETE /webauthn/credentials/{id}/permanent` | Sesion o bearer (no API key) | La borra del historico y cierra las sesiones abiertas con ella. `403` con una API key. |
+| `POST /webauthn/assertion/options` | Sesion, bearer o API key | Segundo factor: opciones con las llaves activas del usuario. Cuerpo `{origin}`. `404` si no tiene ninguna. |
+| `POST /webauthn/assertion/verify` | Sesion, bearer o API key | Segundo factor: `{challenge_id, credential}` -> `{valid, credential_id, description, user_verified, message}`. Como `/totp/verify`: `200` con `valid: false` si no es valida, `429` tras varios fallos. |
+| `POST /webauthn/login/options` | Publico | Acceso sin contrasena: opciones sin lista de llaves y con PIN/biometria obligatorios. Cuerpo `{origin}`. `404` si `passwordless_enabled` es `false`; `429` si hay demasiados accesos pendientes a la vez (tope de 5000, frente a inundaciones). |
+| `POST /webauthn/login/verify` | Publico | Acceso sin contrasena: `{challenge_id, credential}` -> mismo cuerpo y cookie que `POST /login`. `401` si la llave no es valida, no tiene PIN, no guarda la credencial o el usuario ya no existe en LDAP. |
+
+Ejemplo de respuesta de `POST /webauthn/credentials/options`:
+
+```json
+{
+  "challenge_id": "Yq3...",
+  "public_key": {
+    "rp": {"name": "API LDAP", "id": "midominio.com"},
+    "user": {"id": "q8Z...", "name": "jperez", "displayName": "Juan Perez"},
+    "challenge": "mT4...",
+    "pubKeyCredParams": [{"type": "public-key", "alg": -8}, {"type": "public-key", "alg": -7}],
+    "timeout": 180000,
+    "excludeCredentials": [],
+    "authenticatorSelection": {"residentKey": "preferred", "requireResidentKey": false, "userVerification": "preferred"},
+    "attestation": "none",
+    "extensions": {"credProps": true}
+  }
+}
+```
+
+La sesion abierta con `POST /webauthn/login/verify` es como cualquier otra, salvo que deja de
+valer si se revoca la llave y que, para generar API keys, debe enviar `current_password`.
+
 ## `GET /api/v1/auth/me`
 
 Devuelve el valor ACTUAL, leido directamente de LDAP, de los atributos configurados en
@@ -735,10 +790,10 @@ Endpoint **PUBLICO** (sin autenticacion): el token de un solo uso recibido por e
 credencial. Si es valido, fuerza el cambio de contrasena en LDAP con la cuenta de servicio de
 restablecimiento e invalida **todas** las sesiones activas del usuario (mismo efecto que
 `/logoff`: un reseteo por perdida de contrasena es un escenario de recuperacion de cuenta,
-cualquier sesion previa podria estar comprometida) y **revoca todas sus API keys**, por el mismo
-motivo: una clave creada con la contrasena comprometida seguiria dando acceso. Las sesiones
-creadas a partir de esas claves dejan de valer con ellas. Las semillas TOTP no se tocan. (A
-diferencia de `POST /password`, que no revoca las API keys.)
+cualquier sesion previa podria estar comprometida), incluidas las abiertas con una API key o con
+una llave de seguridad. **No revoca las API keys, ni las llaves de seguridad, ni las semillas
+TOTP**, igual que `POST /password`: el usuario las revoca desde su sesion si sospecha de un uso
+ilicito (selfservice se lo recomienda en la pantalla de API keys).
 
 > **Un unico codigo 400** para "token invalido/caducado/usado", para "la confirmacion de
 > contrasena no coincide" y para "LDAP rechaza la nueva contrasena por su politica" -- a
@@ -760,7 +815,7 @@ diferencia de `POST /password`, que no revoca las API keys.)
 ```json
 {
   "username": "jperez",
-  "message": "Tu contrasena se ha restablecido correctamente. Ya puedes iniciar sesion con ella. Por seguridad se han cerrado todas tus sesiones y revocado todas tus API keys; si las necesitas, genera claves nuevas tras iniciar sesion."
+  "message": "Tu contrasena se ha restablecido correctamente. Ya puedes iniciar sesion con ella. Por seguridad se han cerrado todas tus sesiones. Tus API keys siguen activas: si crees que alguien ha usado tu cuenta, revocalas tras iniciar sesion."
 }
 ```
 

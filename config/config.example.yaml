@@ -135,6 +135,60 @@ security:
     # Nombre del emisor mostrado por la aplicacion autenticadora junto al nombre de usuario.
     issuer: "API LDAP"
 
+  # Llaves de seguridad FIDO2/WebAuthn (YubiKey, Thetis, passkeys...): segundo
+  # factor alternativo al TOTP y acceso sin contrasena (llave con PIN o
+  # biometria). Opcional y desactivado por defecto: quien no tenga llave sigue
+  # entrando con contrasena, TOTP o API key. Ver docs/SECURITY.md.
+  # Variables de entorno: WEBAUTHN_ENABLED, WEBAUTHN_RP_ID, WEBAUTHN_RP_NAME,
+  # WEBAUTHN_ORIGINS, WEBAUTHN_PASSWORDLESS, WEBAUTHN_ALLOWED_AAGUIDS,
+  # WEBAUTHN_ATTESTATION_ROOT_CERTS_FILE, WEBAUTHN_MDS_ENABLED, WEBAUTHN_MDS_CACHE_FILE,
+  # WEBAUTHN_MDS_REJECT_COMPROMISED.
+  webauthn:
+    enabled: "${WEBAUTHN_ENABLED:-false}"
+    # Dominio al que quedan ligadas las llaves: el comun a todas las
+    # instancias de authservice y selfservice (p. ej. "midominio.com" para
+    # auth.midominio.com, auth02.midominio.com y selfservice.midominio.com).
+    # Cambiarlo despues obliga a registrar de nuevo todas las llaves.
+    rp_id: "${WEBAUTHN_RP_ID:-}"
+    # Nombre que muestran el navegador y algunas llaves al registrar.
+    rp_name: "${WEBAUTHN_RP_NAME:-API LDAP}"
+    # URLs exactas (https://host[:puerto], separadas por comas) de TODAS las
+    # instancias que usan las llaves. Cada host debe ser rp_id o un subdominio.
+    origins: "${WEBAUTHN_ORIGINS:-}"
+    # Acceso solo con la llave (con PIN o biometria). Con false, la llave solo
+    # sirve como segundo factor tras la contrasena.
+    passwordless_enabled: "${WEBAUTHN_PASSWORDLESS:-true}"
+    # Modelos de llave permitidos (AAGUID, separados por comas). Vacio =
+    # cualquier autenticador FIDO2/U2F.
+    allowed_aaguids: "${WEBAUTHN_ALLOWED_AAGUIDS:-}"
+    # Certificados raiz (PEM) propios, ademas de los del MDS, para comprobar
+    # que la llave es del modelo que dice ser.
+    attestation_root_certs_file: "${WEBAUTHN_ATTESTATION_ROOT_CERTS_FILE:-}"
+    # FIDO Metadata Service (MDS3): lista firmada por la FIDO Alliance con los
+    # certificados raiz y el estado de seguridad de cada modelo. Se descarga al
+    # arrancar y cada mds_refresh_hours (necesita salida a Internet hacia
+    # mds3.fidoalliance.org y crl.globalsign.com). Con allowed_aaguids, cada
+    # llave se valida contra las raices de SU modelo; sin lista, solo se usa
+    # para mostrar el modelo y rechazar los que la FIDO Alliance revoca.
+    mds_enabled: "${WEBAUTHN_MDS_ENABLED:-false}"
+    mds_url: "https://mds3.fidoalliance.org/"
+    # Copia local del ultimo fichero valido, para arrancar sin red. Debe estar
+    # en un volumen persistente.
+    mds_cache_file: "${WEBAUTHN_MDS_CACHE_FILE:-/data/webauthn-mds3.jwt}"
+    mds_refresh_hours: 24
+    # Raiz que firma el MDS. Vacio = la incluida en la imagen (GlobalSign
+    # Root CA - R3).
+    mds_root_cert_file: ""
+    mds_signer_hostname: "mds.fidoalliance.org"
+    mds_check_crl: true
+    # Rechazar el registro de modelos que la FIDO Alliance marca como
+    # comprometidos (revocados, clave de attestation filtrada...).
+    mds_reject_compromised: "${WEBAUTHN_MDS_REJECT_COMPROMISED:-true}"
+    # Maximo de llaves (activas o revocadas) por usuario.
+    max_credentials_per_user: 10
+    # Vigencia de cada reto (y tiempo que el navegador espera a la llave).
+    challenge_ttl_seconds: 180
+
   # Limite de intentos de autenticacion: login (por usuario y por IP), la
   # contrasena actual en PATCH /me, POST /me/photo y POST /password (mismo
   # contador que el login del usuario) y POST /totp/verify (por usuario).

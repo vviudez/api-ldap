@@ -267,14 +267,24 @@ def get_user_groups(
         "segura de inmediato. Este endpoint solo puede invocarse con una sesion "
         "iniciada con usuario y contrasena: ni con una API key ni con una sesion "
         "obtenida haciendo login con una API key, para evitar que una clave pueda "
-        "generar otras claves de forma encadenada."
+        "generar otras claves de forma encadenada. Con una sesion abierta con una llave "
+        "de seguridad sin contrasena hay que enviar ademas 'current_password': generar "
+        "una API key exige siempre haber demostrado la contrasena."
     ),
     responses={
-        401: {"model": ErrorResponse, "description": "No autenticado"},
+        401: {
+            "model": ErrorResponse,
+            "description": "No autenticado, o 'current_password' incorrecta",
+        },
         403: {
             "model": ErrorResponse,
-            "description": "Una API key no puede utilizarse para generar otra API key",
+            "description": (
+                "Una API key no puede utilizarse para generar otra API key, o falta "
+                "'current_password' en una sesion abierta con llave de seguridad"
+            ),
         },
+        429: {"model": ErrorResponse, "description": "Demasiados intentos fallidos"},
+        503: {"model": ErrorResponse, "description": "El directorio LDAP no esta disponible"},
     },
 )
 def generate_api_key(
@@ -283,11 +293,12 @@ def generate_api_key(
     current_user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
     settings: AppConfig = Depends(get_settings),
+    ldap_service: LdapService = Depends(get_ldap_service),
 ) -> GenerateApiKeyResponse:
     """Crea una nueva API key para el usuario autenticado mediante sesion (cookie)."""
     # Se comprueba la credencial ORIGINAL, no el transporte: una sesion obtenida canjeando una
     # API key en /login tambien llega como auth_method="session" (ver CurrentUser.credential).
-    if current_user.credential != "password":
+    if current_user.credential == "api_key":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
@@ -297,6 +308,39 @@ def generate_api_key(
         )
 
     ip_address = get_client_ip(request)
+
+    # Sesion abierta con una llave de seguridad sin contrasena: generar una API key (acceso de
+    # meses, sin segundo factor) exige demostrar tambien la contrasena.
+    if current_user.credential == "webauthn":
+        if not payload.current_password:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Has entrado con una llave de seguridad: para generar una API key indica "
+                    "tambien tu contrasena ('current_password')."
+                ),
+            )
+        with AuthRateLimiter(db, settings).intento(
+            clave_password(current_user.username),
+            username=current_user.username,
+            ip_address=ip_address,
+            accion="APIKEY_CREATED",
+        ) as intento:
+            try:
+                ldap_service.authenticate(current_user.username, payload.current_password)
+            except LdapAuthenticationError as exc:
+                log_action(
+                    db, current_user.username, "APIKEY_CREATED", False, ip_address,
+                    "Contrasena actual incorrecta",
+                )
+                intento.fallo()
+                raise InvalidCredentialsError(
+                    detail="La contrasena actual no es correcta."
+                ) from exc
+            except LdapConnectionError as exc:
+                raise LdapUnavailableError() from exc
+            intento.exito()
+
     apikey_service = ApiKeyService(db, settings)
     record, full_key = apikey_service.create_api_key(
         username=current_user.username,

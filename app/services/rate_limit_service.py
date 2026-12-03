@@ -103,6 +103,11 @@ def clave_totp(username: str) -> str:
     return f"totp:{username.strip().casefold()}"
 
 
+def clave_webauthn(username: str) -> str:
+    """Contador de verificaciones fallidas de llave de seguridad (WebAuthn) de ``username``."""
+    return f"webauthn:{username.strip().casefold()}"
+
+
 class Intento:
     """
     Un intento de autenticacion ya reservado (ver :meth:`AuthRateLimiter.intento`). El codigo

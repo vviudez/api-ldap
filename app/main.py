@@ -30,6 +30,7 @@ from app.routers.auth import router as auth_router
 from app.routers.password_reset import router as password_reset_router
 from app.routers.profile import router as profile_router
 from app.routers.totp import router as totp_router
+from app.routers.webauthn import router as webauthn_router
 
 settings = get_settings()
 
@@ -97,7 +98,16 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     antiguo ``@app.on_event("startup")``, obsoleto en FastAPI/Starlette.
     """
     on_startup()
+    # FIDO Metadata Service (llaves de seguridad), si esta activado: carga la copia local y
+    # refresca en segundo plano. Nunca impide arrancar.
+    from app.services.webauthn_mds import set_mds_store, start_mds
+
+    try:
+        start_mds(settings.security.webauthn)
+    except Exception:  # noqa: BLE001 - p. ej. fichero de raiz ilegible: se registra y se sigue
+        logger.exception("MDS3: no se ha podido iniciar el servicio de metadatos FIDO.")
     yield
+    set_mds_store(None)
 
 
 app = FastAPI(
@@ -107,7 +117,7 @@ app = FastAPI(
         "compatible), gestiona API keys de larga duracion como sustituto de las "
         "credenciales y gestiona sesiones de usuario respaldadas por base de datos."
     ),
-    version="1.8.1",
+    version="1.9.0",
     docs_url=settings.api.swagger.docs_url if settings.api.swagger.enabled else None,
     redoc_url=settings.api.swagger.redoc_url if settings.api.swagger.enabled else None,
     openapi_url=settings.api.swagger.openapi_url if settings.api.swagger.enabled else None,
@@ -150,6 +160,7 @@ app.include_router(auth_router)
 app.include_router(profile_router)
 app.include_router(password_reset_router)
 app.include_router(totp_router)
+app.include_router(webauthn_router)
 
 
 @app.get(
