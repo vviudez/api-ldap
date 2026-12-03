@@ -7,6 +7,19 @@ publica la propia API (`version` en `app/main.py`, visible en `/docs` y `/openap
 Las entradas anteriores a la 1.8.0 se han reconstruido a partir del historial de git al crear
 este fichero.
 
+## 1.10.0 - 2026-12-03
+
+### Anadido
+
+- Con `mds_enabled` y sin `allowed_aaguids`, el registro comprueba tambien la cadena de
+  attestation contra las raices del fabricante del modelo, solo para informar.
+  `GET /webauthn/credentials` y el alta devuelven `model_verified`: `true` si el modelo se ha
+  comprobado con el certificado del fabricante y `false` si es el que la llave dice ser. Si no se
+  puede comprobar, la llave se registra igual.
+- Tabla nueva `webauthn_model_verifications`, que se crea sola al arrancar. Con
+  `auto_create_missing_schema: false`, aplique antes el `CREATE TABLE` de `sql/<motor>/`. Las
+  llaves registradas antes de esta version aparecen como no verificadas.
+
 ## 1.9.1 - 2026-12-03
 
 ### Corregido

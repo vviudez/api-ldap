@@ -623,6 +623,7 @@ class TestRegistroConMds:
         assert r.status_code == 201, r.text
         assert r.json()["model"] == "Llave de pruebas 5 NFC"
         assert r.json()["model_warning"] is None
+        assert r.json()["model_verified"] is True
         lista = client.get(f"{BASE}/credentials", headers=headers).json()
         assert lista[0]["model"] == "Llave de pruebas 5 NFC"
 
@@ -740,6 +741,74 @@ class TestRegistroConMds:
         r = _registrar(client, _login(client, _usuario_unico()), SoftAuthenticator(RP_ID))
         assert r.status_code == 201
         assert r.json()["model"] is None
+
+    def test_modelo_verificado_sin_lista(self, client, webauthn_on, ldap_ficticio, mds, pki):
+        """Sin lista, la cadena hasta la raiz de SU modelo marca el modelo como verificado."""
+        headers = _login(client, _usuario_unico())
+        r = _registrar(
+            client,
+            headers,
+            SoftAuthenticator(RP_ID, aaguid=AAGUID_PERMITIDO),
+            attestation="packed-x5c",
+            attestation_ca=(pki.att_raiz, pki.clave_att),
+            aaguid_extension=AAGUID_PERMITIDO,
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["model_verified"] is True
+        listado = client.get(f"{BASE}/credentials", headers=headers).json()
+        assert [k["model_verified"] for k in listado] == [True]
+
+        # Al eliminarla del todo desaparece tambien su verificacion.
+        llave_id = r.json()["id"]
+        assert client.delete(f"{BASE}/credentials/{llave_id}/permanent", headers=headers).status_code == 200
+        from app.db.models import WebauthnModelVerification
+        from app.db.session import SessionLocal
+
+        with SessionLocal() as db:
+            assert db.get(WebauthnModelVerification, llave_id) is None
+
+    def test_modelo_sin_verificar_se_admite_sin_lista(self, client, webauthn_on, ldap_ficticio, mds, pki):
+        """Sin lista, una cadena que no lleva a la raiz de su modelo no impide registrarla."""
+        r = _registrar(
+            client,
+            _login(client, _usuario_unico()),
+            SoftAuthenticator(RP_ID, aaguid=AAGUID_PERMITIDO),
+            attestation="packed-x5c",
+            attestation_ca=(pki.att_r2, pki.clave_att_r2),
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["model"] == "Llave de pruebas 5 NFC"
+        assert r.json()["model_verified"] is False
+
+    def test_sin_attestation_no_se_verifica(self, client, webauthn_on, ldap_ficticio, mds):
+        r = _registrar(
+            client, _login(client, _usuario_unico()), SoftAuthenticator(RP_ID, aaguid=AAGUID_PERMITIDO)
+        )
+        assert r.status_code == 201
+        assert r.json()["model_verified"] is False
+
+    def test_raiz_comprometida_sin_lista(self, client, webauthn_on, ldap_ficticio, mds, pki):
+        """Sin lista, una raiz declarada comprometida no sirve para verificar: la llave se
+        admite (cualquier autenticador vale), pero sin marcar el modelo como verificado."""
+        payload = pki.payload(numero=12)
+        payload["entries"][0]["statusReports"].append(
+            {
+                "status": "ATTESTATION_KEY_COMPROMISE",
+                "effectiveDate": "2025-02-01",
+                "certificate": base64.b64encode(_der(pki.att_raiz)).decode(),
+            }
+        )
+        mds._fetch = _Servidor(pki, pki.blob(payload))
+        mds.refresh()
+        r = _registrar(
+            client,
+            _login(client, _usuario_unico()),
+            SoftAuthenticator(RP_ID, aaguid=AAGUID_PERMITIDO),
+            attestation="packed-x5c",
+            attestation_ca=(pki.att_raiz, pki.clave_att),
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["model_verified"] is False
 
     def test_mds_desactivado_no_muestra_modelo(self, client, webauthn_on, ldap_ficticio, mds):
         webauthn_on.mds_enabled = False

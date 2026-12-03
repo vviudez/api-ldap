@@ -286,7 +286,11 @@ def list_credentials(
 def _info(service: WebauthnService, llave: WebauthnCredential) -> WebauthnCredentialInfo:
     model, warning = service.model_info(llave.aaguid)
     return WebauthnCredentialInfo.model_validate(llave).model_copy(
-        update={"model": model, "model_warning": warning}
+        update={
+            "model": model,
+            "model_warning": warning,
+            "model_verified": model is not None and service.is_model_verified(llave),
+        }
     )
 
 

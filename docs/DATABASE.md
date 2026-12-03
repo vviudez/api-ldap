@@ -191,6 +191,12 @@ identificador aleatorio por usuario que la llave guarda en lugar del nombre de u
 (`webauthn_credentials.id`). Marca las sesiones abiertas con una llave sin contrasena, igual
 que `api_key_sessions` con las API keys. Indice `idx_webauthn_sessions_credential_id`.
 
+**`webauthn_model_verifications`** (desde la 1.10.0): `credential_id` (PK,
+`webauthn_credentials.id`), `aaguid`, `verified_at`. Una fila por llave cuyo modelo se comprobo
+al registrarla (cadena de attestation hasta una raiz del fabricante de ese modelo). Es una tabla
+aparte, y no una columna de `webauthn_credentials`, porque la aplicacion solo crea las tablas que
+faltan: la actualizacion desde la 1.9.x no necesita `ALTER`. Se borra al eliminar la llave.
+
 ## Vistas
 
 Presentes en los tres motores (adaptando la sintaxis de fecha propia de cada uno):

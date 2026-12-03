@@ -256,6 +256,20 @@ CREATE TABLE IF NOT EXISTS webauthn_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_webauthn_sessions_credential_id ON webauthn_sessions (credential_id);
 
+-- -----------------------------------------------------------------------------
+-- Tabla: webauthn_model_verifications
+-- Llaves cuyo modelo se comprobo al registrarlas (cadena de attestation hasta
+-- una raiz del fabricante de ese modelo). Sin fila, el modelo es el que la
+-- llave dice ser.
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS webauthn_model_verifications (
+    credential_id        INT          NOT NULL PRIMARY KEY,  -- webauthn_credentials.id
+    aaguid               VARCHAR(36)  NOT NULL,
+    verified_at          DATETIME     NOT NULL
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
+
 -- =============================================================================
 -- Vistas
 -- =============================================================================

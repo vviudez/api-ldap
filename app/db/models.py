@@ -410,6 +410,26 @@ class WebauthnCredential(Base):
         )
 
 
+class WebauthnModelVerification(Base):
+    """
+    Llaves cuyo modelo se comprobo al registrarlas: la cadena de attestation que envio la llave
+    lleva a una raiz del fabricante de ESE modelo (FIDO MDS3 o
+    ``attestation_root_certs_file``), y el certificado de la llave declara el mismo AAGUID.
+    Sin fila, el modelo que se muestra es el que la llave dice ser, sin comprobar.
+
+    Tabla aparte, y no una columna de ``webauthn_credentials``, porque la aplicacion solo crea las
+    tablas que faltan (nunca ``ALTER``): asi la actualizacion no necesita intervencion manual.
+    """
+
+    __tablename__ = "webauthn_model_verifications"
+
+    # webauthn_credentials.id.
+    credential_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    # AAGUID comprobado (el de la llave en el momento del registro).
+    aaguid: Mapped[str] = mapped_column(String(36), nullable=False)
+    verified_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 class WebauthnUserHandle(Base):
     """
     Identificador opaco (``user.id`` de WebAuthn) de cada usuario. La especificacion pide que no

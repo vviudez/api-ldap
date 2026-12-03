@@ -352,6 +352,11 @@ indicar el modelo; si lo deniega, la llave se registra igual, sin modelo (salvo 
   fabricante no viaja en la respuesta de la llave), puede estar declarado comprometido; una
   raiz comprometida tampoco se usa como ancla. Si ninguna ancla es utilizable, se rechaza:
   nunca se cae a "solo politica".
+- **Sin `allowed_aaguids`**: intentar la misma comprobacion de la cadena, pero solo para
+  informar. Si la cadena lleva a una raiz de SU modelo, la llave se marca como de modelo
+  verificado (`model_verified`, tabla `webauthn_model_verifications`). Si no se puede comprobar
+  (sin attestation, raiz desconocida o comprometida), la llave se admite igual, sin esa marca:
+  se sigue admitiendo cualquier autenticador.
 - **Siempre**: rechazar el registro de modelos cuyo estado vigente es `REVOKED`,
   `ATTESTATION_KEY_COMPROMISE`, `USER_VERIFICATION_BYPASS`, `USER_KEY_REMOTE_COMPROMISE` o
   `USER_KEY_PHYSICAL_COMPROMISE` (el informe de fecha mas reciente; a igual fecha, gana el

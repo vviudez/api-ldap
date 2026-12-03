@@ -67,6 +67,7 @@ from app.db.models import (
     UserSession,
     WebauthnChallenge,
     WebauthnCredential,
+    WebauthnModelVerification,
     WebauthnSession,
     WebauthnUserHandle,
 )
@@ -84,6 +85,10 @@ MAX_RETOS_SIN_CONTRASENA = 5000
 _AAGUID_ANONIMO = "00000000-0000-0000-0000-000000000000"
 
 _TRANSPORTES_VALIDOS = {t.value for t in AuthenticatorTransport}
+
+
+class _CadenaComprometida(MdsError):
+    """La cadena de attestation incluye un certificado que el MDS declara comprometido."""
 
 
 class WebauthnError(Exception):
@@ -372,7 +377,7 @@ class WebauthnService:
             ) from exc
 
         aaguid = str(verificada.aaguid)
-        self._comprobar_modelo(
+        modelo_verificado = self._comprobar_modelo(
             username, aaguid, verificada.fmt, _cadena_x5c(verificada.attestation_object)
         )
 
@@ -408,6 +413,13 @@ class WebauthnService:
         )
         self.db.add(llave)
         try:
+            if modelo_verificado:
+                self.db.flush()
+                self.db.add(
+                    WebauthnModelVerification(
+                        credential_id=llave.id, aaguid=aaguid, verified_at=utcnow()
+                    )
+                )
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
@@ -417,8 +429,13 @@ class WebauthnService:
 
     def _comprobar_modelo(
         self, username: str, aaguid: str, formato: Any, x5c: list[bytes]
-    ) -> None:
-        """Politica de modelos: lista de AAGUID, raices de attestation y estado en el MDS."""
+    ) -> bool:
+        """Politica de modelos: lista de AAGUID, raices de attestation y estado en el MDS.
+
+        Devuelve si el modelo ha quedado comprobado (cadena de attestation hasta una raiz de
+        ESE modelo). Sin ``allowed_aaguids`` la comprobacion es informativa: si falla, la
+        llave se admite igual, sin marcar como verificada.
+        """
         mds = get_mds_store() if self.config.mds_enabled else None
         entrada = mds.entry(aaguid) if mds else None
 
@@ -436,7 +453,7 @@ class WebauthnService:
             )
 
         if not self.config.allowed_aaguids:
-            return
+            return self._verificar_modelo_informativo(username, aaguid, formato, x5c, mds, entrada)
         # Sin cadena x5c (formato "none" o autoatestacion "packed") el AAGUID lo
         # declara la propia llave sin que nada lo respalde: no sirve para filtrar.
         if formato == AttestationFormat.NONE or aaguid == _AAGUID_ANONIMO or not x5c:
@@ -471,7 +488,7 @@ class WebauthnService:
             anclas.extend(_leer_certificados_raiz(self.config.attestation_root_certs_file))
         if mds is None and not self.config.attestation_root_certs_file:
             # Sin MDS ni raices propias: la lista es una politica, no una garantia (documentado).
-            return
+            return False
         if not anclas:
             # Hay fuentes de raices pero ninguna sirve (p. ej. todas declaradas comprometidas):
             # nunca se cae a "solo politica".
@@ -479,17 +496,68 @@ class WebauthnService:
                 "No se ha podido comprobar que la llave sea del modelo que dice ser."
             )
         try:
-            cadena = verify_attestation_chain(x5c, anclas)
-            check_aaguid_extension(x5c[0], aaguid)
-            # La cadena completa, ancla incluida: un intermedio o la raiz del fabricante pueden
-            # estar comprometidos sin que la llave los envie en x5c.
-            if entrada is not None and entrada.is_compromised(cadena):
-                raise MdsError("un certificado de la cadena de attestation esta comprometido")
+            self._verificar_cadena(aaguid, x5c, anclas, entrada)
         except MdsError as exc:
             logger.info("Registro WebAuthn rechazado para %s (modelo %s): %s", username, aaguid, exc)
             raise WebauthnVerificationError(
                 "No se ha podido comprobar que la llave sea del modelo que dice ser."
             ) from exc
+        return True
+
+    def _anclas_del_modelo(self, mds: Any, entrada: Any) -> list[bytes]:
+        """Raices del fabricante para el modelo: las del MDS (menos las comprometidas) y las
+        de ``attestation_root_certs_file``."""
+        anclas: list[bytes] = []
+        if mds is not None and entrada is not None:
+            anclas.extend(c for c in entrada.root_certs if c not in entrada.compromised_certificates)
+        if self.config.attestation_root_certs_file:
+            anclas.extend(_leer_certificados_raiz(self.config.attestation_root_certs_file))
+        return anclas
+
+    @staticmethod
+    def _verificar_cadena(aaguid: str, x5c: list[bytes], anclas: list[bytes], entrada: Any) -> None:
+        """Cadena x5c hasta una de ``anclas`` y AAGUID del certificado; MdsError si no."""
+        cadena = verify_attestation_chain(x5c, anclas)
+        check_aaguid_extension(x5c[0], aaguid)
+        # La cadena completa, ancla incluida: un intermedio o la raiz del fabricante pueden
+        # estar comprometidos sin que la llave los envie en x5c.
+        if entrada is not None and entrada.is_compromised(cadena):
+            raise _CadenaComprometida("un certificado de la cadena de attestation esta comprometido")
+
+    def _verificar_modelo_informativo(
+        self, username: str, aaguid: str, formato: Any, x5c: list[bytes], mds: Any, entrada: Any
+    ) -> bool:
+        """Sin lista de modelos: intenta comprobar el modelo solo para mostrarlo como
+        verificado. Si no se puede, la llave se admite igual (cualquier autenticador vale)."""
+        if formato == AttestationFormat.NONE or aaguid == _AAGUID_ANONIMO or not x5c:
+            return False
+        anclas = self._anclas_del_modelo(mds, entrada)
+        if not anclas:
+            return False
+        try:
+            self._verificar_cadena(aaguid, x5c, anclas, entrada)
+        except MdsError as exc:
+            if self.config.mds_reject_compromised and isinstance(exc, _CadenaComprometida):
+                logger.warning(
+                    "Registro WebAuthn rechazado para %s (modelo %s): %s", username, aaguid, exc
+                )
+                raise WebauthnVerificationError(
+                    "Este modelo de llave tiene un problema de seguridad conocido (segun la FIDO "
+                    "Alliance) y no se admite. Prueba con otra llave."
+                ) from exc
+            logger.info(
+                "Modelo de la llave de %s sin verificar (%s): %s. Se registra igual.",
+                username,
+                aaguid,
+                exc,
+            )
+            return False
+        return True
+
+    def is_model_verified(self, llave: WebauthnCredential) -> bool:
+        """Si el modelo de la llave se comprobo al registrarla (y sigue siendo el mismo AAGUID)."""
+        fila = self.db.get(WebauthnModelVerification, llave.id)
+        return fila is not None and fila.aaguid == llave.aaguid
 
     def model_info(self, aaguid: str | None) -> tuple[str | None, str | None]:
         """(descripcion del modelo, aviso de seguridad) segun el MDS, si esta activo."""
@@ -526,6 +594,11 @@ class WebauthnService:
         if llave is None or llave.username != username:
             return False
         self._cerrar_sesiones(llave.id)
+        self.db.execute(
+            delete(WebauthnModelVerification).where(
+                WebauthnModelVerification.credential_id == llave.id
+            )
+        )
         self.db.delete(llave)
         self.db.commit()
         return True

@@ -117,7 +117,7 @@ app = FastAPI(
         "compatible), gestiona API keys de larga duracion como sustituto de las "
         "credenciales y gestiona sesiones de usuario respaldadas por base de datos."
     ),
-    version="1.9.1",
+    version="1.10.0",
     docs_url=settings.api.swagger.docs_url if settings.api.swagger.enabled else None,
     redoc_url=settings.api.swagger.redoc_url if settings.api.swagger.enabled else None,
     openapi_url=settings.api.swagger.openapi_url if settings.api.swagger.enabled else None,

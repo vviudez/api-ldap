@@ -110,6 +110,14 @@ class WebauthnCredentialInfo(BaseModel):
         default=None,
         description="Aviso si la FIDO Alliance indica un problema de seguridad en el modelo.",
     )
+    model_verified: bool = Field(
+        default=False,
+        description=(
+            "El modelo se comprobo al registrar la llave: su certificado lleva a una raiz del "
+            "fabricante de ese modelo (FIDO MDS3 o attestation_root_certs_file). Con false, el "
+            "modelo es el que la llave dice ser."
+        ),
+    )
     transports: str | None = Field(default=None, description="Transportes: usb, nfc, ble...")
     discoverable: bool | None = Field(
         default=None,
