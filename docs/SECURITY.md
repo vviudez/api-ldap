@@ -337,7 +337,12 @@ entonces una politica para usuarios de buena fe, no una garantia.
 
 Con `mds_enabled`, la API descarga cada `mds_refresh_hours` el fichero que publica la FIDO
 Alliance en `https://mds3.fidoalliance.org/` (un JWT de unos 12 MB con todos los modelos
-certificados: Yubico, Feitian, Thetis, Google, Microsoft...) y lo usa para:
+certificados: Yubico, Feitian, Thetis, Google, Microsoft...) y lo usa para lo que sigue.
+Al registrar se pide la attestation (`direct`): con `none`, Chrome y Firefox ponen el AAGUID a
+ceros y no se podria saber el modelo. Algunos navegadores piden permiso al usuario para
+indicar el modelo; si lo deniega, la llave se registra igual, sin modelo (salvo con
+`allowed_aaguids`, que lo exige).
+
 
 - **Con `allowed_aaguids`**: validar la cadena de attestation de cada llave contra las raices
   de SU modelo (no contra las de cualquier fabricante). Un modelo de la lista que no figure en

@@ -7,6 +7,16 @@ publica la propia API (`version` en `app/main.py`, visible en `/docs` y `/openap
 Las entradas anteriores a la 1.8.0 se han reconstruido a partir del historial de git al crear
 este fichero.
 
+## 1.9.1 - 2026-12-03
+
+### Corregido
+
+- Con `mds_enabled` y sin `allowed_aaguids`, el modelo de las llaves nuevas no aparecia: el
+  registro pedia la attestation `none`, y con ella Chrome y Firefox ponen el AAGUID a ceros.
+  Ahora se pide `direct` tambien cuando el MDS esta activo. Algunos navegadores preguntan al
+  usuario si quiere indicar el modelo; si dice que no, la llave se registra igual, sin modelo.
+  Las llaves ya registradas siguen sin modelo: para verlo hay que registrarlas de nuevo.
+
 ## 1.9.0 - 2026-12-03
 
 Llaves de seguridad FIDO2/WebAuthn (YubiKey, Thetis, passkeys...), opcionales y desactivadas por

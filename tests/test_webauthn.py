@@ -350,6 +350,17 @@ class TestListaDeModelos:
         ).json()["public_key"]
         assert opciones["attestation"] == "direct"
 
+    def test_pide_attestation_con_mds(self, client, webauthn_on, ldap_ficticio):
+        # Sin "direct" el navegador anonimiza el AAGUID y el MDS no puede mostrar el modelo.
+        webauthn_on.mds_enabled = True
+        headers = _login(client, _usuario_unico())
+        opciones = client.post(
+            f"{BASE}/credentials/options",
+            json={"origin": ORIGIN_SELF, "current_password": PASSWORD},
+            headers=headers,
+        ).json()["public_key"]
+        assert opciones["attestation"] == "direct"
+
 
 # ---------------------------------------------------------------------------
 # Segundo factor

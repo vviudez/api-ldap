@@ -321,11 +321,13 @@ class WebauthnService:
             user_display_name=display_name or username,
             challenge=challenge,
             timeout=self.config.challenge_ttl_seconds * 1000,
-            # Solo se pide el modelo de la llave (attestation) si hay una lista de modelos
-            # permitidos: si no, no aporta nada y algunos navegadores avisan al usuario.
+            # El modelo de la llave (attestation) se pide si hay lista de modelos permitidos o
+            # MDS: con "none", Chrome y Firefox ponen el AAGUID a ceros y el MDS no puede decir
+            # que modelo es. Con "direct" algunos navegadores piden permiso al usuario; si lo
+            # deniega, la llave se registra igual, sin modelo (salvo que haya lista).
             attestation=(
                 AttestationConveyancePreference.DIRECT
-                if self.config.allowed_aaguids
+                if self.config.allowed_aaguids or self.config.mds_enabled
                 else AttestationConveyancePreference.NONE
             ),
             authenticator_selection=AuthenticatorSelectionCriteria(
